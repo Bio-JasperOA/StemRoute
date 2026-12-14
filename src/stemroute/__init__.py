@@ -26,6 +26,9 @@ _LAZY_TORCH_EXPORTS = {
     "sinkhorn_ot_match": (".flow_ot", "sinkhorn_ot_match"),
     "StemRouteComboNet": (".combo", "StemRouteComboNet"),
     "FullGenomeDecoder": (".combo", "FullGenomeDecoder"),
+    "PanCellUnitZTranslator": (".pancell", "PanCellUnitZTranslator"),
+    "PairwiseMetricNet": (".pancell", "PairwiseMetricNet"),
+    "abstention_aware_conservation_fuse": (".pancell", "abstention_aware_conservation_fuse"),
 }
 
 
@@ -47,6 +50,9 @@ __all__ = [
     "sinkhorn_ot_match",
     "StemRouteComboNet",
     "FullGenomeDecoder",
+    "PanCellUnitZTranslator",
+    "PairwiseMetricNet",
+    "abstention_aware_conservation_fuse",
     "StemRoutePredictor",
     "StemRouteFlowSampler",
 ]

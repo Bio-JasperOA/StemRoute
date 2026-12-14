@@ -12,11 +12,14 @@ import torch
 
 from stemroute import (
     FullGenomeDecoder,
+    PairwiseMetricNet,
+    PanCellUnitZTranslator,
     StemRouteComboNet,
     StemRouteE2E,
     StemRouteFlowOT,
     StemRouteFlowSampler,
     StemRoutePredictor,
+    abstention_aware_conservation_fuse,
     compute_train_vcyc_basis,
     sinkhorn_ot_match,
 )
@@ -124,3 +127,42 @@ def test_flow_checkpoint_sampling():
     res = sampler.sample_target("MED19", n_cells=64, n_steps=4, seed=42)
     assert res["n_cells"] == 64
     assert 0.0 <= res["pred_exit_fraction"] <= 1.0
+
+
+def test_pancell_unitz_and_metricnet():
+    torch.manual_seed(0)
+    B, G, D_stat = 5, 64, 32
+    mdl = PanCellUnitZTranslator(n_genes=G, static_dim=D_stat, d_lat=48, dropout=0.1)
+    som_z_8 = torch.randn(B, 8, G)
+    cov_4 = torch.tensor([[1, 1, 0, 1], [0, 0, 0, 0], [1, 0, 1, 0], [1, 1, 1, 1], [0, 1, 0, 0]], dtype=torch.float32)
+    meas_4 = (torch.rand(4, G) > 0.3).float()
+    meas_4[:, :10] = 0.0  # simulate H1-exclusive unmeasured genes
+    x_stat = torch.randn(B, D_stat)
+    chip = torch.randn(B, G) * 0.1
+    lam = torch.linspace(0.1, 0.9, G)
+    tgs = torch.linspace(0.02, 0.15, G)
+    pred_h1, pred_z = mdl.forward_h1(som_z_8, cov_4, meas_4, x_stat, chip, lam, tgs)
+    assert pred_h1.shape == (B, G)
+    assert pred_z.shape == (B, G)
+    assert torch.isfinite(pred_h1).all()
+
+    mnet = PairwiseMetricNet(in_dim=24, hidden=32)
+    s_out = mnet(torch.randn(16, 24))
+    assert s_out.shape == (16,)
+    assert torch.isfinite(s_out).all()
+
+
+def test_abstention_aware_fusion_preserves_norm():
+    rng = np.random.default_rng(0)
+    B, G = 8, 100
+    d1 = rng.normal(0, 0.1, size=(B, G))
+    d2 = d1 + rng.normal(0, 0.02, size=(B, G))
+    d3 = d1 + rng.normal(0, 0.02, size=(B, G))
+    d_met_abstain = np.zeros((B, G))
+    lam = np.linspace(0.0, 1.0, G)
+    out = abstention_aware_conservation_fuse(d1, d2, d3, d_met_abstain, lam)
+    # When MetricNet abstains (all zeros), output norm must equal base norm without shrinkage!
+    lam_w = np.clip((lam - 0.20) / 0.65, 0.0, 1.0)[None, :]
+    d_base = (lam_w * 0.46 + (1 - lam_w) * 0.70) * d1 + (lam_w * 0.28 + (1 - lam_w) * 0.16) * d2 + (lam_w * 0.26 + (1 - lam_w) * 0.14) * d3
+    assert np.allclose(np.linalg.norm(out, axis=1), np.linalg.norm(d_base, axis=1), rtol=1e-6)
+

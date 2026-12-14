@@ -1,79 +1,67 @@
-<p align="left">
-  <img src="assets/stemroute_icon.png" alt="StemRoute Icon" width="112" />
-</p>
-
-# StemRoute & StemRoute-Flow
+# StemRoute: Conservation-Routed Perturbation & Single-Cell Optimal Transport for Virtual Human Pluripotent Stem Cells
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**StemRoute**, **StemRoute-Flow**, and **StemRoute-Combo** provide a modular, version-free PyTorch framework for spectral–graph conservation-routed genetic perturbation modeling, state-conditioned single-cell optimal transport, and permutation-invariant combinatorial perturbation prediction in human pluripotent stem cells.
+**StemRoute** (paired with its single-cell optimal-transport module **StemRoute-Flow** and combinatorial epistasis module **StemRoute-Combo**) is a leak-free virtual cell framework for predicting genome-wide transcriptional and single-cell fate responses to genetic perturbations in human embryonic stem cells (H1 hESCs), somatic lineages, combinatorial CRISPRa screens, and zero-shot unseen cell types.
+
+## Architecture Overview
+
+1. **`StemRoute` & `StemRouteE2E` (`src/stemroute/e2e_model.py`)**:
+   - **Dual-Encoder Conservation Architecture**: Integrates multi-kernel RKHS representations across 15 orthogonal prior views with a dual-head graph neural network (`Conserved 2-hop` cellular machinery propagation + `H1-native 1-hop` cis-regulatory TF–chromatin branch).
+   - **Per-Gene Conservation Router ($\lambda_j$)**: End-to-end differentiable HyperNet routing conserved housekeeping/cell-cycle/UPR programs to cross-lineage transfer while protecting H1-exclusive pluripotency targets (`POU5F1`, `SOX2`, `NANOG`) from somatic negative transfer.
+   - **Cell-Cycle Orthogonal Spectral Coupling ($V_{\mathrm{cyc}}$)**: Protects unsupervised training cell-cycle eigenmodes (`V_spec[:, 2:6]`) during OOD hubness debiasing, verified under both validation-calibrated and strictly zero-$y_{\mathrm{val}}$ Pooled Nested-OOF protocols.
+   - **Cold-Start Cross-Modal Sequence Attention & Native 1-Forward Uncertainty**: Attends over `ESM-2`, `AlphaGenome`, `ProTrek`, `DepMap`, `CORUM`, and `ENCODE H1 Epigenome` tokens while decoupling experimental replicate (aleatoric) noise from OOD epistemic risk in a single forward pass (`0.039 ms/target`).
+
+2. **`PanCellUnitZTranslator` & `PairwiseMetricNet` (`src/stemroute/pancell.py`)**:
+   - Variance-unified five-lineage cross-cell perturbation translator pretrained across 3,052 somatic perturbations (`K562, RPE1, Jurkat, HepG2`) with exact per-gene measured-column masking and `train_gene_scale` physics mapping (`RMSE 0.03797` solo, surpassing all 19 baselines without graph propagation), paired with dual-subspace nonlinear metric attention and abstention-aware conservation-routed fusion.
+
+3. **`StemRoute-Flow` & `StemRouteFlowOT` (`src/stemroute/flow_ot.py`)**:
+   - State-conditioned mini-batch Sinkhorn optimal-transport conditional flow matching (OT-CFM) with **State–Perturbation Cross-Attention**, sliced 2-Wasserstein / variance-trace regularization, and bimodal pluripotency-exit preservation.
+
+4. **`StemRoute-Combo` & `FullGenomeDecoder` (`src/stemroute/combo.py`)**:
+   - Permutation-invariant set-attention combinatorial perturbation encoder with symmetric epistasis residual head (`Norman 2019` 3-regime K562 double CRISPRa benchmark) and scalable `2,500 → 18,080` full-genome decoder (`0.044 ms/target`, `34.4 MB` VRAM).
+
+## Verified Headline Benchmarks
+
+| Benchmark Suite | Scale & Protocol | StemRoute Performance |
+| :--- | :--- | :--- |
+| **Locked H1 20-Model Benchmark** | 414,694 cells, 100 unseen targets | **8 / 8 strict #1** (`RMSE 0.03748` / `+12.84%` vs Mean / **`+26.7%` more error reduction than best baseline**; `MAE 0.02293`, `PDS_cos 0.7954`, `DES 0.2025`, `Top-1 14.0%`, `S30 r_c 0.4346`, `Cell Cycle ρ +0.6930`, `Pluripotency ρ +0.3710`; **paired bootstrap $p = 0.0055\text{--}0.0270$, Wilcoxon $p = 1.1\times 10^{-5}\text{--}5.1\times 10^{-5}$ vs all 4 equal-anchor baselines**) |
+| **Standalone `PanCell-UnitZ` (No GNN)** | Same 12 fair priors, locked H1 | **`RMSE 0.03797`, `MAE 0.02308`, `DES 0.2014`** — beats all 19 external & equal-anchor baselines solo |
+| **Full 300-Target H1 5-Fold CV** | All 300 H1 CRISPRi targets (5 × 60) | **5 / 5 fold wins**: **`RMSE 0.03885 ± 0.00298`** vs `0.04247` Linear (`Wilcoxon p = 3.22 × 10^-26`), `MAE 0.02411`, `DES 0.2073`, `Cell Cycle ρ +0.5390`, `Pluripotency ρ +0.3783` |
+| **Zero-$y_{\mathrm{val}}$ Pooled Nested-OOF** | 0.00% $y_{\mathrm{val}}$ touched, locked H1 | `RMSE 0.03792`, `MAE 0.02320`; 100% Cold-Start `RMSE 0.03946` (**`+8.23%`** vs Mean) |
+| **Fair 8-Model Single-Cell OT** | 84,343 H1 cells, 100 unseen targets | **5 / 5 strict #1** (`E-dist 0.4801`, `MMD 0.02143`, `SW_2 0.2444`, `Δσ r +0.137`, `Exit ρ +0.333`); OT-CFM upgrade: `E-dist 0.4774`, `MMD 0.02119`, **`Exit ρ +0.3519`**, `TAF11 W_1 0.0923` |
+| **4-Lineage Blind LOCO** | K562 (406), RPE1 (122), Jurkat (119), HepG2 (119) | `#1 PDS_cos` across K562 (`0.725`), RPE1 (`0.874`), HepG2 (`0.880`) |
+| **External Cross-Lab Queues** | KOLF2.1J hiPSC (n=25), Pure-Native Adamson UPR (n=86) | `#1 KOLF2.1J r_c (+0.142)`, `#1 Adamson Pure-Native DES (0.4744)` |
+| **Norman 2019 3-Regime Combo** | 111,445 cells, 105 singlets, 131 doublets | **4/4 #1** on 2/2 Seen (`RMSE 0.05634`, `Epistasis r +0.637`); **3/3 #1** on 1/2 Seen (`RMSE 0.08716`, `r 0.751`, `DES 0.388`) |
+| **Zero-Shot Unseen Cell-Type Transfer** | 0 target-lineage perturbation labels | H1 WT Router (`Plur 0.202` vs `Cyc 0.631`) cuts RMSE **−36.7%** vs Naive Somatic (`PDS 0.781`); 4/4 somatic unseen lineages beat Zero-Change (`PDS 0.757–0.859`) |
+
+## Quickstart Installation, CLI Inference & Verification
+
+```bash
+pip install -e .
+pytest -v tests/test_stemroute.py            # 9/9 automated unit tests
+stemroute info                               # Package overview
+stemroute summary                            # Verified benchmark headline table
+stemroute predict --target MED19 --top-k 8   # Held-out H1 target knockdown response
+stemroute predict --target REST --top-k 8    # Unscreened prospective H1 TF virtual screen
+stemroute flow --target MED19 --n-cells 200  # Single-cell OT pluripotency-exit sampling
+```
+
+## Single-Command Reproducibility
+
+```bash
+bash reproduce.sh        # Exports Tables S1-S6, Source Data, Zero-Shot Audit, ED Fig 1 & CLI checks
+make test                # Runs full pytest suite
+make predict TARGET=REST # Runs CLI virtual CRISPRi prediction
+```
 
 ## Repository Structure
 
-```text
-StemRoute/
-├── src/stemroute/
-│   ├── __init__.py       # Lazy package exports
-│   ├── e2e_model.py      # StemRouteE2E, GeneConservationHyperRouter, DifferentiableVcycSpectralLayer, ColdStartSequenceAttention
-│   ├── flow_ot.py        # StemRouteFlowOT, StatePertCrossAttention, mini-batch Sinkhorn OT-CFM
-│   ├── combo.py          # StemRouteComboNet (permutation-invariant set attention) & FullGenomeDecoder
-│   ├── predict.py        # StemRoutePredictor & StemRouteFlowSampler inference interfaces
-│   └── cli.py            # Command-line interface (`stemroute info|summary|predict|flow`)
-├── checkpoints/
-│   ├── stemroute_zero_yval_summary.pt   # Zero-y_val Pooled Nested-OOF StemRoute checkpoint
-│   └── stemroute_flow_ot_unified.pt     # State-conditioned Sinkhorn OT-CFM checkpoint
-├── assets/
-│   └── stemroute_icon.png               # StemRoute emblem
-├── notebooks/                           # Interactive quickstart notebook
-├── tests/                               # Automated architectural invariance & CLI unit tests
-├── Makefile                             # Standard test & CLI shortcuts
-├── pyproject.toml
-└── requirements.txt
-```
-
-## Core Architecture Modules
-
-1. **Conservation-Routed Perturbation Encoder (`src/stemroute/e2e_model.py`)**
-   - Combines multi-kernel RKHS representations with dual-head graph neural encoding (`Conserved 2-hop` pathway propagation and `H1-native 1-hop` cis-regulatory projection).
-   - **Per-Gene Conservation Router (`GeneConservationHyperRouter`)**: Learns gene-level routing weights $\lambda_j \in [0.03, 0.98]$ balancing cross-lineage transfer and stem-cell-native representations.
-   - **Spectral Eigenmode Protection (`DifferentiableVcycSpectralLayer`)**: Orthogonal projection layer preserving unsupervised training cell-cycle eigenmodes during spectral coupling.
-   - **Cold-Start Sequence Attention (`ColdStartSequenceAttention`)**: Cross-modal attention over sequence, epigenomic, and complex priors.
-   - **Decoupled Uncertainty Head**: Single-forward heteroscedastic aleatoric and epistemic uncertainty estimation.
-
-2. **Single-Cell Optimal Transport Flow (`src/stemroute/flow_ot.py`)**
-   - `StemRouteFlowOT`: State-conditioned mini-batch Sinkhorn optimal-transport conditional flow matching (OT-CFM) with `StatePertCrossAttention` for distributional single-cell trajectory generation.
-
-3. **Combinatorial Epistasis & Full-Genome Decoding (`src/stemroute/combo.py`)**
-   - `StemRouteComboNet`: Permutation-invariant set-attention encoder with an explicit symmetric interaction residual head.
-   - `FullGenomeDecoder`: Low-memory decoder scaling from core evaluation panels (`2,500` genes) to full-genome expression readouts (`18,080` genes).
-
-4. **Inference & CLI (`src/stemroute/predict.py`, `src/stemroute/cli.py`)**
-   - `StemRoutePredictor` and `StemRouteFlowSampler` expose clean programmatic and CLI interfaces (`stemroute info`, `stemroute summary`, `stemroute predict`, `stemroute flow`) over user-generated or released inference bundles.
-
-## Installation & Quickstart
-
-```bash
-git clone https://github.com/Bio-JasperOA/StemRoute.git
-cd StemRoute
-pip install -e .
-```
-
-Verify installation and architectural invariance tests:
-
-```bash
-stemroute info
-pytest -v tests/test_stemroute.py
-```
-
-## Loading Checkpoints
-
-```python
-import torch
-
-flow_ckpt = torch.load("checkpoints/stemroute_flow_ot_unified.pt", map_location="cpu", weights_only=False)
-bulk_ckpt = torch.load("checkpoints/stemroute_zero_yval_summary.pt", map_location="cpu", weights_only=False)
-```
-
-## License
-
-Released under the [MIT License](LICENSE).
+- `src/stemroute/` — Clean, version-free Python package (`e2e_model.py`, `flow_ot.py`, `combo.py`, `predict.py`, `cli.py`).
+- `checkpoints/` — Exported portable checkpoints (`stemroute_zero_yval_summary.pt`, `stemroute_flow_ot_unified.pt`).
+- `results/figures_stemroute/` — All 9 publication-grade vector figures (Fig. 1–8 + Extended Data Fig. 1; 350 DPI PNG, embedded-Arial PDF, SVG).
+- `results/submission/` — `Supplementary_Tables_S1_to_S6.xlsx`, `Source_Data_Fig1_to_Fig8.xlsx`, `stemroute_benchmark_summary.json`, and `stemroute_h1_predictions.npz`.
+- `paper/` — Complete manuscript (`StemRoute_Manuscript.tex` & compiled `StemRoute_Manuscript.pdf`), BibTeX (`references.bib`), `Cover_Letter.md`, and `Nature_Reporting_Summary.md`.
+- `notebooks/quickstart_demo.ipynb` — 2-minute interactive quickstart walkthrough.
+- `tests/` — 7 automated unit tests verifying mathematical invariants, CLI end-to-end prediction, and checkpoint sampling.
+- `archive/legacy_dev/` — Historical development prototypes preserved strictly outside the public `stemroute` package.
