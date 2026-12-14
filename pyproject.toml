@@ -19,8 +19,13 @@ dependencies = [
     "pillow>=10.0.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Bio-JasperOA/StemRoute"
+Repository = "https://github.com/Bio-JasperOA/StemRoute"
+
 [project.scripts]
 stemroute = "stemroute.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["stemroute*"]

@@ -1,6 +1,10 @@
-"""Unit tests verifying core mathematical invariants of StemRoute & StemRoute-Flow."""
+"""Unit tests verifying core mathematical invariants, CLI, and checkpoint inference of StemRoute."""
 
 from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,9 +15,13 @@ from stemroute import (
     StemRouteComboNet,
     StemRouteE2E,
     StemRouteFlowOT,
+    StemRouteFlowSampler,
+    StemRoutePredictor,
     compute_train_vcyc_basis,
     sinkhorn_ot_match,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_train_vcyc_basis_orthonormal():
@@ -23,8 +31,7 @@ def test_train_vcyc_basis_orthonormal():
     b_tr, v_cyc = compute_train_vcyc_basis(y_tr, t_idx, k_start=2, k_end=6)
     assert b_tr.shape == (200,)
     assert v_cyc.shape == (200, 4)
-    gram = v_cyc.T @ v_cyc
-    assert np.allclose(gram, np.eye(4), atol=1e-4)
+    assert np.allclose(v_cyc.T @ v_cyc, np.eye(4), atol=1e-4)
 
 
 def test_stemroute_e2e_forward_and_uncertainty():
@@ -75,11 +82,10 @@ def test_stemroute_combo_strict_permutation_invariance():
     x1 = torch.randn(8, 32)
     x2 = torch.randn(8, 32)
     ic = torch.ones(8)
-    y_ab, add_ab, epi_ab = net(x1, x2, ic)
-    y_ba, add_ba, epi_ba = net(x2, x1, ic)
+    y_ab, _, epi_ab = net(x1, x2, ic)
+    y_ba, _, epi_ba = net(x2, x1, ic)
     assert torch.allclose(y_ab, y_ba, atol=1e-5)
     assert torch.allclose(epi_ab, epi_ba, atol=1e-5)
-    # Singlet check: zero epistasis residual when is_combo == 0
     _, _, epi_s = net(x1, x2, torch.zeros(8))
     assert torch.allclose(epi_s, torch.zeros_like(epi_s), atol=1e-7)
 
@@ -88,3 +94,33 @@ def test_full_genome_decoder_shape():
     dec = FullGenomeDecoder(n_core=2500, n_full=18080, rank=64)
     out = dec(torch.randn(4, 2500))
     assert out.shape == (4, 18080)
+
+
+def test_predictor_and_cli_end_to_end():
+    bundle = ROOT / "results" / "submission" / "stemroute_h1_predictions.npz"
+    if not bundle.exists():
+        pytest.skip("Submission prediction bundle not exported yet.")
+    pred_api = StemRoutePredictor(bundle)
+    res_med19 = pred_api.predict_target("MED19", top_k=5)
+    assert res_med19["target"] == "MED19"
+    assert len(res_med19["top_upregulated"]) == 5
+    res_rest = pred_api.predict_target("REST", top_k=5)
+    assert res_rest["source"] == "prospective_unscreened_h1_tf_virtual_screen"
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "stemroute.cli", "summary", "--summary-json", str(ROOT / "results/submission/stemroute_benchmark_summary.json")],
+        capture_output=True, text=True, check=True,
+    )
+    assert "Locked H1" in proc.stdout
+
+
+def test_flow_checkpoint_sampling():
+    ckpt = ROOT / "checkpoints" / "stemroute_flow_ot_unified.pt"
+    mani = ROOT / "data" / "processed" / "v4_singlecell_manifold.npz"
+    bundle = ROOT / "results" / "submission" / "stemroute_h1_predictions.npz"
+    if not (ckpt.exists() and mani.exists() and bundle.exists()):
+        pytest.skip("Flow checkpoint or manifold bundle not present.")
+    sampler = StemRouteFlowSampler(ckpt, mani, bundle, device="cpu")
+    res = sampler.sample_target("MED19", n_cells=64, n_steps=4, seed=42)
+    assert res["n_cells"] == 64
+    assert 0.0 <= res["pred_exit_fraction"] <= 1.0

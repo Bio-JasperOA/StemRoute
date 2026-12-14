@@ -7,6 +7,7 @@ data/
 paper/
 results/
 presentation/
+archive/
 *.pptx
 *.pdf
 *.tex
