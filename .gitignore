@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.DS_Store
+data/
+paper/
+results/
+presentation/
+*.pptx
+*.pdf
+*.tex
+*.xlsx
+*.h5ad
+*.tar.gz
