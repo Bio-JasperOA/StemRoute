@@ -29,6 +29,10 @@ _LAZY_TORCH_EXPORTS = {
     "PanCellUnitZTranslator": (".pancell", "PanCellUnitZTranslator"),
     "PairwiseMetricNet": (".pancell", "PairwiseMetricNet"),
     "abstention_aware_conservation_fuse": (".pancell", "abstention_aware_conservation_fuse"),
+    "PanCellFoundationTranslator": (".foundation", "PanCellFoundationTranslator"),
+    "CrossLineageGeneProgramTransformer": (".foundation", "CrossLineageGeneProgramTransformer"),
+    "pluripotent_svd_impute_unitz": (".foundation", "pluripotent_svd_impute_unitz"),
+    "conservation_routed_foundation_fuse": (".foundation", "conservation_routed_foundation_fuse"),
 }
 
 
@@ -53,6 +57,10 @@ __all__ = [
     "PanCellUnitZTranslator",
     "PairwiseMetricNet",
     "abstention_aware_conservation_fuse",
+    "PanCellFoundationTranslator",
+    "CrossLineageGeneProgramTransformer",
+    "pluripotent_svd_impute_unitz",
+    "conservation_routed_foundation_fuse",
     "StemRoutePredictor",
     "StemRouteFlowSampler",
 ]

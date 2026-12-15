@@ -11,8 +11,10 @@ import pytest
 import torch
 
 from stemroute import (
+    CrossLineageGeneProgramTransformer,
     FullGenomeDecoder,
     PairwiseMetricNet,
+    PanCellFoundationTranslator,
     PanCellUnitZTranslator,
     StemRouteComboNet,
     StemRouteE2E,
@@ -21,6 +23,8 @@ from stemroute import (
     StemRoutePredictor,
     abstention_aware_conservation_fuse,
     compute_train_vcyc_basis,
+    conservation_routed_foundation_fuse,
+    pluripotent_svd_impute_unitz,
     sinkhorn_ot_match,
 )
 
@@ -165,4 +169,68 @@ def test_abstention_aware_fusion_preserves_norm():
     lam_w = np.clip((lam - 0.20) / 0.65, 0.0, 1.0)[None, :]
     d_base = (lam_w * 0.46 + (1 - lam_w) * 0.70) * d1 + (lam_w * 0.28 + (1 - lam_w) * 0.16) * d2 + (lam_w * 0.26 + (1 - lam_w) * 0.14) * d3
     assert np.allclose(np.linalg.norm(out, axis=1), np.linalg.norm(d_base, axis=1), rtol=1e-6)
+
+
+def test_foundation_translator_and_gene_program_transformer():
+    torch.manual_seed(0)
+    B, N_CH, N_PLUR, G, D_STAT, D_POT, K_PROG = 6, 12, 5, 80, 48, 24, 16
+    v_plur = torch.linalg.qr(torch.randn(G, K_PROG))[0]
+    z_dir = torch.randn(B, N_CH, G)
+    z_nbr = torch.randn(B, N_CH, G) * 0.5
+    cov = (torch.rand(B, N_CH) > 0.3).float()
+    cov[0] = 0.0  # simulate zero-coverage target
+    meas = (torch.rand(N_CH, G) > 0.2).float()
+    x_stat = torch.randn(B, D_STAT)
+    x_pot = torch.randn(B, D_POT)
+    chip = torch.randn(B, G) * 0.1
+    lam = torch.linspace(0.08, 0.92, G)
+    snr = torch.randn(G) * 0.5
+    tgs = torch.linspace(0.02, 0.14, G)
+
+    trans = PanCellFoundationTranslator(
+        n_genes=G, n_ch=N_CH, n_plur=N_PLUR, d_stat=D_STAT, d_pot=D_POT, d_lat=64, dropout=0.1
+    )
+    dh1, dz = trans.forward_h1(z_dir, z_nbr, cov, meas, x_stat, x_pot, chip, lam, snr, tgs)
+    assert dh1.shape == (B, G)
+    assert dz.shape == (B, G)
+    assert torch.isfinite(dh1).all()
+
+    gpt = CrossLineageGeneProgramTransformer(
+        n_genes=G, n_ch=N_CH, d_stat=D_STAT, d_pot=D_POT, v_plur=v_plur, d_model=64, n_heads=4, n_layers=2, dropout=0.1
+    )
+    th1, tz = gpt.forward_h1(z_dir, z_nbr, cov, meas, x_stat, x_pot, chip, lam, tgs)
+    assert th1.shape == (B, G)
+    assert tz.shape == (B, G)
+    assert torch.isfinite(th1).all()
+
+
+def test_pluripotent_svd_impute_and_foundation_fuse():
+    rng = np.random.default_rng(42)
+    N, G, K = 30, 100, 12
+    q_mat, _ = np.linalg.qr(rng.normal(size=(G, K)))
+    v_plur = q_mat.astype(np.float32)
+    z_raw = rng.normal(size=(N, K)).astype(np.float32) @ v_plur.T
+    cov = np.ones(N, dtype=np.float32)
+    cov[-3:] = 0.0
+    meas = np.ones(G, dtype=np.float32)
+    meas[70:] = 0.0  # 30% unmeasured genes
+    z_obs = z_raw * meas[None, :] * cov[:, None]
+    z_imp, meas_out = pluripotent_svd_impute_unitz(z_obs, cov, meas, v_plur, alpha=0.55)
+    assert z_imp.shape == (N, G)
+    assert np.all(meas_out == 1.0)
+    assert np.allclose(z_imp[-3:], 0.0)
+    # Imputed unmeasured genes should correlate strongly with ground-truth manifold coordinates
+    r_imp = np.corrcoef(z_raw[:27, 70:].ravel(), z_imp[:27, 70:].ravel())[0, 1]
+    assert r_imp > 0.90
+
+    d0 = rng.normal(0, 0.1, size=(8, G))
+    d1 = d0 + rng.normal(0, 0.02, size=(8, G))
+    d2 = d0 + rng.normal(0, 0.02, size=(8, G))
+    d3 = d0 + rng.normal(0, 0.02, size=(8, G))
+    d_met_zero = np.zeros((8, G))
+    lam = np.linspace(0.0, 1.0, G)
+    fused = conservation_routed_foundation_fuse(d0, d1, d2, d3, d_met_zero, lam)
+    assert fused.shape == (8, G)
+    assert np.all(np.isfinite(fused))
+
 

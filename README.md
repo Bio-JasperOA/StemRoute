@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**StemRoute** (paired with its single-cell optimal-transport module **StemRoute-Flow** and combinatorial epistasis module **StemRoute-Combo**) is a leak-free virtual cell framework for predicting genome-wide transcriptional and single-cell fate responses to genetic perturbations in human embryonic stem cells (H1 hESCs), somatic lineages, combinatorial CRISPRa screens, and zero-shot unseen cell types.
+**StemRoute** (paired with its 20-channel pan-genome foundation scaling **StemRoute-Foundation**, single-cell optimal-transport module **StemRoute-Flow**, and combinatorial epistasis module **StemRoute-Combo**) is a leak-free virtual cell framework for predicting genome-wide transcriptional and single-cell fate responses to genetic perturbations in human embryonic stem cells (H1 hESCs), somatic lineages, combinatorial CRISPRa screens, and zero-shot unseen cell types.
 
 ## Architecture Overview
 
@@ -15,19 +15,24 @@
 2. **`PanCellUnitZTranslator` & `PairwiseMetricNet` (`src/stemroute/pancell.py`)**:
    - Variance-unified five-lineage cross-cell perturbation translator pretrained across 3,052 somatic perturbations (`K562, RPE1, Jurkat, HepG2`) with exact per-gene measured-column masking and `train_gene_scale` physics mapping (`RMSE 0.03797` solo, surpassing all 19 baselines without graph propagation), paired with dual-subspace nonlinear metric attention and abstention-aware conservation-routed fusion.
 
-3. **`StemRoute-Flow` & `StemRouteFlowOT` (`src/stemroute/flow_ot.py`)**:
+3. **`StemRoute-Foundation` (`src/stemroute/foundation.py`)**:
+   - Scales conservation-routed perturbation translation across **20 independent zero-leakage human perturbation channels** (`>3.0M` single cells: batch-matched `log1p(CP10K)` `Doctor 2024 KOLF2.1J` pan-genome hiPSC, `Feng 2026` hiPSC, `X-Atlas/Orion`, `Replogle/Nadig`, and `Joung 2023` TF-Atlas; `99/100` locked test pluripotent coverage, `0.00%` H1 test leakage).
+   - Implements `pluripotent_svd_impute_unitz` (empirical 13,187-perturbation hiPSC SVD denoising & missing-gene imputation), `PanCellFoundationTranslator` (two-tier target-adaptive channel attention + cross-donor SNR gating), `CrossLineageGeneProgramTransformer` (Pre-LN multi-head cross-channel Transformer over pluripotent gene-program tokens), and `conservation_routed_foundation_fuse`.
+
+4. **`StemRoute-Flow` & `StemRouteFlowOT` (`src/stemroute/flow_ot.py`)**:
    - State-conditioned mini-batch Sinkhorn optimal-transport conditional flow matching (OT-CFM) with **State–Perturbation Cross-Attention**, sliced 2-Wasserstein / variance-trace regularization, and bimodal pluripotency-exit preservation.
 
-4. **`StemRoute-Combo` & `FullGenomeDecoder` (`src/stemroute/combo.py`)**:
+5. **`StemRoute-Combo` & `FullGenomeDecoder` (`src/stemroute/combo.py`)**:
    - Permutation-invariant set-attention combinatorial perturbation encoder with symmetric epistasis residual head (`Norman 2019` 3-regime K562 double CRISPRa benchmark) and scalable `2,500 → 18,080` full-genome decoder (`0.044 ms/target`, `34.4 MB` VRAM).
 
 ## Verified Headline Benchmarks
 
-| Benchmark Suite | Scale & Protocol | StemRoute Performance |
+| Benchmark Suite | Scale & Protocol | StemRoute / StemRoute-Foundation Performance |
 | :--- | :--- | :--- |
-| **Locked H1 20-Model Benchmark** | 414,694 cells, 100 unseen targets | **8 / 8 strict #1** (`RMSE 0.03748` / `+12.84%` vs Mean / **`+26.7%` more error reduction than best baseline**; `MAE 0.02293`, `PDS_cos 0.7954`, `DES 0.2025`, `Top-1 14.0%`, `S30 r_c 0.4346`, `Cell Cycle ρ +0.6930`, `Pluripotency ρ +0.3710`; **paired bootstrap $p = 0.0055\text{--}0.0270$, Wilcoxon $p = 1.1\times 10^{-5}\text{--}5.1\times 10^{-5}$ vs all 4 equal-anchor baselines**) |
-| **Standalone `PanCell-UnitZ` (No GNN)** | Same 12 fair priors, locked H1 | **`RMSE 0.03797`, `MAE 0.02308`, `DES 0.2014`** — beats all 19 external & equal-anchor baselines solo |
-| **Full 300-Target H1 5-Fold CV** | All 300 H1 CRISPRi targets (5 × 60) | **5 / 5 fold wins**: **`RMSE 0.03885 ± 0.00298`** vs `0.04247` Linear (`Wilcoxon p = 3.22 × 10^-26`), `MAE 0.02411`, `DES 0.2073`, `Cell Cycle ρ +0.5390`, `Pluripotency ρ +0.3783` |
+| **Track 2: `StemRoute-Foundation` (Locked H1)** | 20 independent human channels (`>3M` cells, 0% H1 test leakage), 100 unseen targets | **8 / 8 strict #1**: **`RMSE 0.03499`** (**`+18.63%`** vs Mean — **`1.84×`** best baseline gain!), **`MAE 0.02131`**, **`PDS_cos 0.8213`**, **`DES 0.2233`**, **`Top-1 25.0%` (`2.08×` base)**, **`S30 r_c 0.5027`**, **`Cell Cycle ρ +0.7059`**, **`Pluripotency ρ +0.5273` (`+62.7%` above base)**; **paired bootstrap $p < 2.5\times 10^{-4}$, Wilcoxon $p = 2.6\times 10^{-10}\text{--}3.7\times 10^{-15}$** vs all baselines including matched 19-ch `Linear` (`0.04187`, `92/100` wins) & `ResMLP` (`0.03978`, `87/100` wins) |
+| **Track 2: Full 300-Target H1 5-Fold CV** | All 300 H1 CRISPRi targets (5 × 60, 0% fold leakage) | **5 / 5 fold wins**: **`RMSE 0.03572 ± 0.00274`** (**`+19.08%`** vs Mean `0.04414`, **Wilcoxon $p = 2.15\times 10^{-31}$**), `MAE 0.02209`, `PDS 0.8279`, `DES 0.2297`, **`Top-1 31.0%`** (up to `40.0%`), `Cell Cycle ρ +0.6452`, **`Pluripotency ρ +0.5510`** |
+| **Track 1: `StemRoute` (Equal-12-Prior Parity)** | 414,694 cells, 100 unseen targets, identical 12 priors | **8 / 8 strict #1** (`RMSE 0.03748` / `+12.84%` vs Mean / **`+26.7%` more error reduction than best baseline**; `MAE 0.02293`, `PDS_cos 0.7954`, `DES 0.2025`, `Top-1 14.0%`, `S30 r_c 0.4346`, `Cell Cycle ρ +0.6930`, `Pluripotency ρ +0.3710`; **paired bootstrap $p = 0.0055\text{--}0.0270$, Wilcoxon $p = 1.1\times 10^{-5}\text{--}5.1\times 10^{-5}$** vs all 4 equal-anchor baselines) |
+| **Track 1: Full 300-Target H1 5-Fold CV** | All 300 H1 CRISPRi targets (5 × 60, 12 priors) | **5 / 5 fold wins**: **`RMSE 0.03885 ± 0.00298`** vs `0.04247` Linear (`Wilcoxon p = 3.22 × 10^-26`), `MAE 0.02411`, `DES 0.2073`, `Cell Cycle ρ +0.5390`, `Pluripotency ρ +0.3783` |
 | **Zero-$y_{\mathrm{val}}$ Pooled Nested-OOF** | 0.00% $y_{\mathrm{val}}$ touched, locked H1 | `RMSE 0.03792`, `MAE 0.02320`; 100% Cold-Start `RMSE 0.03946` (**`+8.23%`** vs Mean) |
 | **Fair 8-Model Single-Cell OT** | 84,343 H1 cells, 100 unseen targets | **5 / 5 strict #1** (`E-dist 0.4801`, `MMD 0.02143`, `SW_2 0.2444`, `Δσ r +0.137`, `Exit ρ +0.333`); OT-CFM upgrade: `E-dist 0.4774`, `MMD 0.02119`, **`Exit ρ +0.3519`**, `TAF11 W_1 0.0923` |
 | **4-Lineage Blind LOCO** | K562 (406), RPE1 (122), Jurkat (119), HepG2 (119) | `#1 PDS_cos` across K562 (`0.725`), RPE1 (`0.874`), HepG2 (`0.880`) |
@@ -39,7 +44,7 @@
 
 ```bash
 pip install -e .
-pytest -v tests/test_stemroute.py            # 9/9 automated unit tests
+pytest -v tests/test_stemroute.py            # 11/11 automated unit tests
 stemroute info                               # Package overview
 stemroute summary                            # Verified benchmark headline table
 stemroute predict --target MED19 --top-k 8   # Held-out H1 target knockdown response
@@ -57,11 +62,7 @@ make predict TARGET=REST # Runs CLI virtual CRISPRi prediction
 
 ## Repository Structure
 
-- `src/stemroute/` — Clean, version-free Python package (`e2e_model.py`, `flow_ot.py`, `combo.py`, `predict.py`, `cli.py`).
+- `src/stemroute/` — Clean, version-free Python package (`e2e_model.py`, `pancell.py`, `foundation.py`, `flow_ot.py`, `combo.py`, `predict.py`, `cli.py`).
 - `checkpoints/` — Exported portable checkpoints (`stemroute_zero_yval_summary.pt`, `stemroute_flow_ot_unified.pt`).
-- `results/figures_stemroute/` — All 9 publication-grade vector figures (Fig. 1–8 + Extended Data Fig. 1; 350 DPI PNG, embedded-Arial PDF, SVG).
-- `results/submission/` — `Supplementary_Tables_S1_to_S6.xlsx`, `Source_Data_Fig1_to_Fig8.xlsx`, `stemroute_benchmark_summary.json`, and `stemroute_h1_predictions.npz`.
-- `paper/` — Complete manuscript (`StemRoute_Manuscript.tex` & compiled `StemRoute_Manuscript.pdf`), BibTeX (`references.bib`), `Cover_Letter.md`, and `Nature_Reporting_Summary.md`.
 - `notebooks/quickstart_demo.ipynb` — 2-minute interactive quickstart walkthrough.
-- `tests/` — 7 automated unit tests verifying mathematical invariants, CLI end-to-end prediction, and checkpoint sampling.
-- `archive/legacy_dev/` — Historical development prototypes preserved strictly outside the public `stemroute` package.
+- `tests/` — 11 automated unit tests verifying mathematical invariants, foundation translators/transformers, CLI end-to-end prediction, and checkpoint sampling.
