@@ -12,20 +12,27 @@ import torch
 
 from stemroute import (
     CrossLineageGeneProgramTransformer,
+    DualTempMetricNet,
     FullGenomeDecoder,
+    NullspaceGeneTranslator,
     PairwiseMetricNet,
     PanCellFoundationTranslator,
     PanCellUnitZTranslator,
+    PerGeneChannelMixerFiLM,
+    PluripotentDenoisingAutoencoder,
     StemRouteComboNet,
     StemRouteE2E,
     StemRouteFlowOT,
     StemRouteFlowSampler,
     StemRoutePredictor,
     abstention_aware_conservation_fuse,
+    bayes_projected_directional_route,
+    compute_cross_atlas_self_consistency,
     compute_train_vcyc_basis,
     conservation_routed_foundation_fuse,
     pluripotent_svd_impute_unitz,
     sinkhorn_ot_match,
+    three_band_spectral_equalize,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -232,5 +239,90 @@ def test_pluripotent_svd_impute_and_foundation_fuse():
     fused = conservation_routed_foundation_fuse(d0, d1, d2, d3, d_met_zero, lam)
     assert fused.shape == (8, G)
     assert np.all(np.isfinite(fused))
+
+
+def test_denoising_ae_film_mixer_dualtemp_and_spectral_equalization():
+    torch.manual_seed(0)
+    rng = np.random.default_rng(7)
+    B, N_CH, G, D_STAT, D_POT, K_PROG = 6, 8, 96, 32, 16, 12
+
+    ae = PluripotentDenoisingAutoencoder(n_genes=G, d_latent=24, dropout=0.1)
+    recon, lat = ae(torch.randn(B, G))
+    assert recon.shape == (B, G)
+    assert lat.shape == (B, 24)
+
+    # Cross-atlas self-consistency must isolate a dead/failed channel from concordant channels
+    sig = rng.normal(size=(B, G)).astype(np.float32)
+    z_ch = np.stack([sig + 0.1 * rng.normal(size=(B, G)) for _ in range(N_CH)], axis=0).astype(np.float32)
+    z_ch[0] = rng.normal(size=(B, G)).astype(np.float32)  # failed knockdown in channel 0
+    cov = np.ones((B, N_CH), dtype=np.float32)
+    meas = np.ones((N_CH, G), dtype=np.float32)
+    ag_k, ag_max = compute_cross_atlas_self_consistency(z_ch, cov, meas, [f"src_{i}" for i in range(N_CH)], top_k=3)
+    assert ag_k.shape == (B, N_CH) and ag_max.shape == (B, N_CH)
+    assert ag_k[:, 1:].mean() > ag_k[:, 0].mean() + 0.5
+
+    v_plur = torch.linalg.qr(torch.randn(G, K_PROG))[0]
+    mixer = PerGeneChannelMixerFiLM(G, N_CH, D_STAT, D_POT, v_plur=v_plur, d_mix=16, d_ctx=32, dropout=0.1)
+    mh1, mz = mixer.forward_h1(
+        torch.randn(B, N_CH, G), torch.randn(B, N_CH, G) * 0.5,
+        torch.ones(B, N_CH), torch.ones(N_CH, G),
+        torch.randn(B, D_STAT), torch.randn(B, D_POT),
+        torch.randn(B, G) * 0.1, torch.linspace(0.1, 0.9, G),
+        torch.randn(G) * 0.5, torch.linspace(0.02, 0.12, G),
+    )
+    assert mh1.shape == (B, G) and mz.shape == (B, G)
+    assert torch.isfinite(mh1).all()
+
+    dmn = DualTempMetricNet(in_dim=20, hidden=32, dropout=0.1)
+    pred_k, s1, s2 = dmn(torch.randn(B, 10, 20), torch.randn(10, G), mask_diag=False)
+    assert pred_k.shape == (B, G) and s1.shape == (B, 10) and s2.shape == (B, 10)
+    assert torch.isfinite(pred_k).all()
+
+    q_tr, _ = np.linalg.qr(rng.normal(size=(G, 30)).astype(np.float32))
+    delta = rng.normal(0, 0.05, size=(B, G)).astype(np.float32)
+    prot = np.array([0, 3, 7, 15], dtype=np.int64)
+    eq = three_band_spectral_equalize(delta, q_tr, k_hub=3, k_sig=20, s_hub=0.94, s_sig=1.12, s_noise=0.65, protected_gene_indices=prot)
+    assert eq.shape == (B, G)
+    assert np.allclose(eq[:, prot], delta[:, prot], atol=1e-6)
+
+
+def test_nullspace_gene_translator_and_bayes_directional_route():
+    torch.manual_seed(13)
+    rng = np.random.default_rng(13)
+    B, N_CH, G, D_POT = 6, 8, 96, 16
+    ngt = NullspaceGeneTranslator(n_genes=G, n_ch=N_CH, d_pot=D_POT, n_plur=4, d_gene_meta=6, hidden=32, dropout=0.1)
+    h1_pred, z_pred = ngt.forward_h1(
+        torch.randn(B, N_CH, G),
+        torch.randn(B, N_CH, G),
+        torch.ones(B, N_CH),
+        torch.rand(B, N_CH) * 0.5,
+        torch.ones(N_CH, G),
+        torch.randn(B, D_POT),
+        torch.randn(G, 6),
+        torch.linspace(0.1, 0.9, G),
+        torch.linspace(0.02, 0.12, G),
+    )
+    assert h1_pred.shape == (B, G) and z_pred.shape == (B, G)
+    assert torch.isfinite(h1_pred).all()
+
+    rc = rng.normal(0, 0.08, size=(B, G)).astype(np.float32)
+    rd = rng.normal(0, 0.08, size=(B, G)).astype(np.float32)
+    q_hub, _ = np.linalg.qr(rng.normal(size=(G, 5)).astype(np.float32))
+    prot = np.array([1, 4, 9], dtype=np.int64)
+    routed = bayes_projected_directional_route(
+        rc, rd, v_hub=q_hub, mu_ood=np.zeros(G, dtype=np.float32),
+        alpha_lo=0.0, alpha_hi=0.85, tau=0.88, q_pow=3.0, s_hub=0.94, a_ood=0.20,
+        eta_shrink=-0.15, protected_gene_indices=prot,
+    )
+    assert routed.shape == (B, G)
+    assert np.all(np.isfinite(routed))
+    assert np.allclose(routed[:, prot], rc[:, prot], atol=1e-6)
+    routed_pure = bayes_projected_directional_route(
+        rc, rd, alpha_lo=1.0, alpha_hi=1.0, s_hub=1.0, a_ood=0.0, eta_shrink=0.0, c_floor=0.0
+    )
+    u_rd = rd / np.linalg.norm(rd, axis=1, keepdims=True)
+    expected_norm = np.maximum(0.0, (rc * u_rd).sum(axis=1))
+    assert np.allclose(np.linalg.norm(routed_pure, axis=1), expected_norm, atol=1e-5)
+
 
 

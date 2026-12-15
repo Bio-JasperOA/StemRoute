@@ -489,3 +489,458 @@ def conservation_routed_foundation_fuse(
     n_base = np.linalg.norm(d_base, axis=1, keepdims=True)
     n_dir = np.maximum(np.linalg.norm(d_dir, axis=1, keepdims=True), 1e-8)
     return d_dir * (np.maximum(n_base, n_dir * 0.96) / n_dir)
+
+
+class PluripotentDenoisingAutoencoder(nn.Module):
+    """Masked-gene denoising autoencoder for pan-genome human pluripotent perturbation atlases.
+
+    Trained strictly without target-lineage (H1) labels on large-scale hiPSC perturbation
+    profiles (e.g., 11,533 KOLF2.1J pan-genome knockdowns) with cell-count precision
+    weighting to suppress single-cell sampling noise before cross-lineage translation.
+    """
+
+    def __init__(self, n_genes: int, d_latent: int = 192, dropout: float = 0.25) -> None:
+        super().__init__()
+        self.n_genes = n_genes
+        self.d_latent = d_latent
+        self.encoder = nn.Sequential(
+            nn.Linear(n_genes, d_latent * 2),
+            nn.LayerNorm(d_latent * 2),
+            nn.SiLU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_latent * 2, d_latent),
+            nn.LayerNorm(d_latent),
+            nn.SiLU(),
+        )
+        self.decoder = nn.Sequential(
+            nn.Linear(d_latent, d_latent * 2),
+            nn.LayerNorm(d_latent * 2),
+            nn.SiLU(),
+            nn.Dropout(dropout * 0.5),
+            nn.Linear(d_latent * 2, n_genes),
+        )
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return ``(reconstructed_profile, latent_embedding)``."""
+        z = self.encoder(x)
+        return self.decoder(z), z
+
+
+def compute_cross_atlas_self_consistency(
+    z_channels: np.ndarray,
+    cov: np.ndarray,
+    meas: np.ndarray,
+    source_groups: list[str],
+    top_k: int = 3,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute zero-H1 leave-one-source-out cross-atlas concordance per target and channel.
+
+    For each perturbation target ``i`` and channel ``c``, measures cosine agreement
+    between channel ``c`` and channels from distinct experimental sources, automatically
+    identifying failed sgRNA knockdowns without touching target-lineage labels.
+
+    Args:
+        z_channels: Array of shape ``(n_ch, n_targets, n_genes)``.
+        cov: Binary target coverage array of shape ``(n_targets, n_ch)``.
+        meas: Binary gene-measurement mask of shape ``(n_ch, n_genes)``.
+        source_groups: List of length ``n_ch`` naming the independent source group of each channel.
+        top_k: Number of top distinct-source channels averaged for ``agree_topk``.
+
+    Returns:
+        Tuple ``(agree_topk, agree_max)``, each of shape ``(n_targets, n_ch)``.
+    """
+    n_ch, n_targets, _ = z_channels.shape
+    if len(source_groups) != n_ch:
+        raise ValueError(f"Expected len(source_groups) == {n_ch}, got {len(source_groups)}")
+
+    diff_grp = np.array(
+        [[1.0 if source_groups[i] != source_groups[j] else 0.0 for j in range(n_ch)] for i in range(n_ch)],
+        dtype=np.float32,
+    )
+    zn = np.nan_to_num(z_channels.astype(np.float32), nan=0.0) * (meas[:, None, :] > 0.5).astype(np.float32)
+    zn /= np.maximum(np.linalg.norm(zn, axis=2, keepdims=True), 1e-8)
+    zt = (zn * (cov.T[:, :, None] > 0.5).astype(np.float32)).transpose(1, 0, 2)  # (N, C, G)
+    c_all = np.einsum("nig,njg->nij", zt, zt)
+    c_ext = np.maximum(c_all * diff_grp[None, :, :], 0.0)
+    k_use = min(max(1, top_k), n_ch)
+    agree_max = c_ext.max(axis=2).astype(np.float32)
+    agree_topk = np.sort(c_ext, axis=2)[:, :, -k_use:].mean(axis=2).astype(np.float32)
+    return agree_topk, agree_max
+
+
+class PerGeneChannelMixerFiLM(nn.Module):
+    """Orthogonal per-gene FiLM-conditioned multi-channel perturbation mixer.
+
+    Mixes direct and neighbor Unit-Z profiles across all ``n_ch`` channels at every
+    response gene conditioned on target-level static/potency embeddings via Feature-wise
+    Linear Modulation (FiLM), paired with a low-rank pluripotent program residual head.
+    """
+
+    def __init__(
+        self,
+        n_genes: int,
+        n_ch: int,
+        d_stat: int,
+        d_pot: int,
+        v_plur: torch.Tensor,
+        d_mix: int = 48,
+        d_ctx: int = 256,
+        dropout: float = 0.25,
+    ) -> None:
+        super().__init__()
+        self.n_genes = n_genes
+        self.n_ch = n_ch
+        self.register_buffer("v_plur", v_plur.detach().clone().float())
+        n_prog = v_plur.shape[1]
+
+        self.ctx_enc = nn.Sequential(
+            nn.Linear(d_stat + d_pot, d_ctx),
+            nn.LayerNorm(d_ctx),
+            nn.SiLU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_ctx, d_ctx),
+            nn.LayerNorm(d_ctx),
+            nn.SiLU(),
+        )
+        self.cell_emb = nn.Embedding(n_ch + 1, d_ctx)
+        self.film = nn.Linear(d_ctx, d_mix * 2)
+        self.mix1 = nn.Linear(n_ch * 2 + 2, d_mix)
+        self.ln_mix = nn.LayerNorm(d_mix)
+        self.mix2 = nn.Linear(d_mix, 1)
+        self.prog_dec = nn.Sequential(
+            nn.Linear(d_ctx + n_prog, d_ctx),
+            nn.LayerNorm(d_ctx),
+            nn.SiLU(),
+            nn.Linear(d_ctx, n_genes),
+        )
+        self.mag_head = nn.Sequential(nn.Linear(d_ctx + d_pot, 96), nn.SiLU(), nn.Linear(96, 1))
+        nn.init.zeros_(self.mag_head[-1].weight)
+        nn.init.zeros_(self.mag_head[-1].bias)
+        self.h1_chip_s = nn.Parameter(torch.tensor(0.06))
+        self.h1_log_scale_res = nn.Parameter(torch.zeros(n_genes))
+
+    def forward_z(
+        self,
+        z_dir: torch.Tensor,
+        z_nbr: torch.Tensor,
+        cov: torch.Tensor,
+        meas: torch.Tensor,
+        x_stat: torch.Tensor,
+        x_pot: torch.Tensor,
+        cell_id: torch.Tensor,
+        chip_1hop: torch.Tensor,
+        lam_prior: torch.Tensor,
+        snr_prior: torch.Tensor,
+    ) -> torch.Tensor:
+        """Predict target perturbation response in Unit-Z space via per-gene FiLM mixing."""
+        bsz = len(z_dir)
+        zd = 6.5 * torch.tanh(z_dir / 6.5)
+        zn = 6.5 * torch.tanh(z_nbr / 6.5)
+        avail = cov.unsqueeze(-1) * meas.unsqueeze(0)
+        zd_a = zd * avail
+        zn_a = zn * meas.unsqueeze(0)
+
+        lam_b = lam_prior.view(1, self.n_genes, 1).expand(bsz, -1, -1)
+        snr_b = snr_prior.view(1, self.n_genes, 1).expand(bsz, -1, -1)
+        fg = torch.cat([zd_a.permute(0, 2, 1), zn_a.permute(0, 2, 1), lam_b, snr_b], dim=-1)
+
+        h_ctx = self.ctx_enc(torch.cat([x_stat, x_pot], dim=-1)) + self.cell_emb(cell_id)
+        gamma, beta = self.film(h_ctx).chunk(2, dim=-1)
+        hm = F.silu(
+            self.ln_mix(self.mix1(fg)) * (1.0 + 0.30 * torch.tanh(gamma).unsqueeze(1))
+            + 0.30 * beta.unsqueeze(1)
+        )
+        z_local = self.mix2(hm).squeeze(-1)
+
+        z_avg = zd_a.sum(dim=1) / avail.sum(dim=1).clamp_min(0.25)
+        z_glob = self.prog_dec(torch.cat([h_ctx, torch.matmul(z_avg, self.v_plur)], dim=-1))
+        is_h1 = (cell_id == self.n_ch).float().unsqueeze(-1)
+        d_chip = is_h1 * (1.0 - lam_prior.unsqueeze(0)) * (self.h1_chip_s * chip_1hop)
+        m_sc = 0.50 + 1.45 * torch.sigmoid(self.mag_head(torch.cat([h_ctx, x_pot], dim=-1)))
+        return m_sc * (z_local + 0.45 * z_glob + d_chip)
+
+    def forward_h1(
+        self,
+        z_dir: torch.Tensor,
+        z_nbr: torch.Tensor,
+        cov: torch.Tensor,
+        meas: torch.Tensor,
+        x_stat: torch.Tensor,
+        x_pot: torch.Tensor,
+        chip_1hop: torch.Tensor,
+        lam_prior: torch.Tensor,
+        snr_prior: torch.Tensor,
+        train_gene_scale: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Predict H1 hESC log1p perturbation delta and underlying Unit-Z shift."""
+        cid = torch.full((len(z_dir),), self.n_ch, dtype=torch.long, device=z_dir.device)
+        z_out = self.forward_z(
+            z_dir, z_nbr, cov, meas, x_stat, x_pot, cid, chip_1hop, lam_prior, snr_prior
+        )
+        g_scale = train_gene_scale.unsqueeze(0) * torch.exp(
+            self.h1_log_scale_res.clamp(-0.30, 0.30)
+        ).unsqueeze(0)
+        return z_out * g_scale, z_out
+
+
+class DualTempMetricNet(nn.Module):
+    """Dual-temperature multi-kernel pairwise metric network on the empirical H1 manifold.
+
+    Predicts sharp nearest-neighbor and smooth kernel similarities jointly over multi-atlas
+    perturbation, protein foundation (e.g., SE-600M), and self-consistency kernels, producing
+    abstention-gated non-parametric H1 manifold predictions.
+    """
+
+    def __init__(self, in_dim: int, hidden: int = 128, dropout: float = 0.25) -> None:
+        super().__init__()
+        self.lin = nn.Linear(in_dim, 2)
+        self.net = nn.Sequential(
+            nn.Linear(in_dim, hidden),
+            nn.LayerNorm(hidden),
+            nn.SiLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden, hidden // 2),
+            nn.LayerNorm(hidden // 2),
+            nn.SiLU(),
+            nn.Dropout(dropout * 0.5),
+            nn.Linear(hidden // 2, 2),
+        )
+        self.mix_logit = nn.Parameter(torch.tensor(0.20))
+        self.log_t1 = nn.Parameter(torch.tensor(float(np.log(0.20)), dtype=torch.float32))
+        self.log_t2 = nn.Parameter(torch.tensor(float(np.log(0.45)), dtype=torch.float32))
+        self.gate_bias = nn.Parameter(torch.tensor(0.0))
+
+    def forward(
+        self,
+        pair_features: torch.Tensor,
+        y_bank: torch.Tensor,
+        mask_diag: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Compute non-parametric H1 perturbation prediction and dual similarity logits."""
+        out = self.lin(pair_features) + 0.5 * self.net(pair_features)
+        s1, s2 = out[..., 0], out[..., 1]
+        if mask_diag and s1.shape[0] == s1.shape[1]:
+            eye = torch.eye(s1.shape[0], device=s1.device, dtype=torch.bool)
+            s1 = s1.masked_fill(eye, -1e9)
+            s2 = s2.masked_fill(eye, -1e9)
+        t1 = torch.exp(self.log_t1).clamp(0.08, 0.80)
+        t2 = torch.exp(self.log_t2).clamp(0.15, 1.50)
+        w1 = torch.softmax(s1 / t1, dim=-1) * torch.sigmoid(s1.max(dim=-1, keepdim=True).values + self.gate_bias)
+        w2 = torch.softmax(s2 / t2, dim=-1) * torch.sigmoid(s2.max(dim=-1, keepdim=True).values + self.gate_bias)
+        mw = torch.sigmoid(self.mix_logit)
+        return (mw * w1 + (1.0 - mw) * w2) @ y_bank, s1, s2
+
+
+def three_band_spectral_equalize(
+    delta: np.ndarray,
+    v_train_svd: np.ndarray,
+    k_hub: int = 5,
+    k_sig: int = 96,
+    s_hub: float = 0.94,
+    s_sig: float = 1.12,
+    s_noise: float = 0.65,
+    protected_gene_indices: np.ndarray | None = None,
+) -> np.ndarray:
+    """Apply three-band training-SVD spectral equalization with optional program-gene protection.
+
+    Attenuates shared hubness modes ``[:k_hub]``, restores target-specific biological program
+    modes ``[k_hub:k_sig]``, and compresses unspanned high-frequency noise modes ``[k_sig:]``
+    strictly in the orthonormal right-singular basis of training perturbations ``v_train_svd``.
+    """
+    d = np.asarray(delta, dtype=np.float32)
+    v_h = np.asarray(v_train_svd[:, :k_hub], dtype=np.float32)
+    v_s = np.asarray(v_train_svd[:, k_hub:k_sig], dtype=np.float32)
+    p_hub = (d @ v_h) @ v_h.T
+    p_sig = (d @ v_s) @ v_s.T
+    p_noi = d - p_hub - p_sig
+    out = (s_hub * p_hub + s_sig * p_sig + s_noise * p_noi).astype(np.float32)
+    if protected_gene_indices is not None and len(protected_gene_indices) > 0:
+        out[:, protected_gene_indices] = d[:, protected_gene_indices]
+    return out
+
+
+class NullspaceGeneTranslator(nn.Module):
+    """Full-rank per-gene multi-atlas translator preserving span(y_train)^perp target specificity.
+
+    Maps each ``(target, gene)`` pair across all perturbation channels without any low-rank target
+    bottleneck, using self-consistency-weighted channel aggregation, FiLM target-potency modulation,
+    and gene-level metadata so unique target-specific downstream responses outside the training
+    perturbation span remain fully represented.
+    """
+
+    def __init__(
+        self,
+        n_genes: int,
+        n_ch: int,
+        d_pot: int,
+        n_plur: int = 12,
+        d_gene_meta: int = 6,
+        hidden: int = 96,
+        dropout: float = 0.15,
+    ) -> None:
+        super().__init__()
+        self.n_genes = n_genes
+        self.n_ch = n_ch
+        self.n_plur = min(n_plur, n_ch)
+        self.ch_gate = nn.Sequential(
+            nn.Linear(d_pot + n_ch * 3, 128),
+            nn.LayerNorm(128),
+            nn.SiLU(),
+            nn.Dropout(dropout),
+            nn.Linear(128, n_ch * 2),
+        )
+        nn.init.zeros_(self.ch_gate[-1].weight)
+        nn.init.zeros_(self.ch_gate[-1].bias)
+        self.base_w = nn.Parameter(
+            torch.cat([torch.full((self.n_plur,), 0.85), torch.full((max(n_ch - self.n_plur, 0),), 0.45)])
+        )
+        in_g = n_ch * 2 + 5 + d_gene_meta
+        self.gene_mlp = nn.Sequential(
+            nn.Linear(in_g, hidden),
+            nn.LayerNorm(hidden),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden, hidden // 2),
+            nn.LayerNorm(hidden // 2),
+            nn.GELU(),
+        )
+        self.film = nn.Sequential(
+            nn.Linear(d_pot + n_ch, 128),
+            nn.LayerNorm(128),
+            nn.SiLU(),
+            nn.Linear(128, hidden),
+        )
+        nn.init.zeros_(self.film[-1].weight)
+        nn.init.zeros_(self.film[-1].bias)
+        self.out_head = nn.Linear(hidden // 2, 1)
+        self.direct_skip = nn.Parameter(torch.tensor(0.55))
+        self.h1_log_scale = nn.Parameter(torch.zeros(n_genes))
+        self.mag_head = nn.Sequential(
+            nn.Linear(d_pot + n_ch * 3, 96),
+            nn.LayerNorm(96),
+            nn.SiLU(),
+            nn.Linear(96, 1),
+        )
+        nn.init.zeros_(self.mag_head[-1].weight)
+        nn.init.zeros_(self.mag_head[-1].bias)
+
+    def forward_z(
+        self,
+        z_dir: torch.Tensor,
+        z_raw: torch.Tensor,
+        cov: torch.Tensor,
+        self_cons: torch.Tensor,
+        meas: torch.Tensor,
+        x_pot: torch.Tensor,
+        gene_meta: torch.Tensor,
+        lam_prior: torch.Tensor,
+    ) -> torch.Tensor:
+        """Predict full-rank perturbation response in Unit-Z space."""
+        bsz, n_ch, n_g = z_dir.shape
+        zd = 6.5 * torch.tanh(z_dir / 6.5)
+        zr = 6.5 * torch.tanh(z_raw / 6.5)
+        av = cov.unsqueeze(-1) * meas.unsqueeze(0)
+        k_top = min(30, n_g)
+        ch_rms = torch.sqrt(((zd * av) ** 2).sum(dim=-1) / av.sum(dim=-1).clamp_min(1.0) + 1e-8)
+        ch_top = torch.topk((zd * av).abs(), k=k_top, dim=-1).values.mean(dim=-1)
+        ctx = torch.cat([x_pot, ch_rms, ch_top, self_cons], dim=-1)
+        cg = self.ch_gate(ctx).view(bsz, n_ch, 2)
+        g_c = 0.35 + 1.65 * torch.sigmoid(cg[:, :, 0])
+        g_n = 0.35 + 1.65 * torch.sigmoid(cg[:, :, 1])
+        lu = lam_prior.view(1, 1, n_g)
+        q_sc = (0.25 + 2.2 * self_cons.clamp_min(0.0).pow(1.2)).unsqueeze(-1)
+        w_eff = (
+            F.softplus(self.base_w).view(1, n_ch, 1)
+            * (lu * g_c.unsqueeze(-1) + (1.0 - lu) * g_n.unsqueeze(-1))
+            * q_sc
+            * av
+        )
+        w_norm = w_eff / w_eff.sum(dim=1, keepdim=True).clamp_min(0.25)
+        z_all = (zd * w_norm).sum(dim=1)
+        wp = w_eff[:, : self.n_plur]
+        z_plur = (zd[:, : self.n_plur] * wp).sum(dim=1) / wp.sum(dim=1).clamp_min(0.25)
+        if self.n_plur < n_ch:
+            ws = w_eff[:, self.n_plur :]
+            z_som = (zd[:, self.n_plur :] * ws).sum(dim=1) / ws.sum(dim=1).clamp_min(0.25)
+        else:
+            z_som = z_plur
+        z_max = (zd * av).abs().max(dim=1).values
+        z_std = torch.sqrt(((zd - z_all.unsqueeze(1)) ** 2 * w_norm).sum(dim=1) + 1e-6)
+        feat = torch.cat(
+            [
+                (zd * w_norm * 4.0).permute(0, 2, 1),
+                (zr * w_norm * 4.0).permute(0, 2, 1),
+                torch.stack([z_plur, z_som, z_all, z_max, z_std], dim=-1),
+                gene_meta.unsqueeze(0).expand(bsz, -1, -1),
+            ],
+            dim=-1,
+        )
+        h = self.gene_mlp(feat)
+        gamma, beta = self.film(torch.cat([x_pot, self_cons], dim=-1)).unsqueeze(1).chunk(2, dim=-1)
+        h = h * (1.0 + 0.5 * torch.tanh(gamma)) + 0.25 * beta
+        delta_nl = self.out_head(h).squeeze(-1)
+        msc = 0.50 + 1.65 * torch.sigmoid(self.mag_head(ctx))
+        return msc * (F.softplus(self.direct_skip) * z_all + delta_nl)
+
+    def forward_h1(
+        self,
+        z_dir: torch.Tensor,
+        z_raw: torch.Tensor,
+        cov: torch.Tensor,
+        self_cons: torch.Tensor,
+        meas: torch.Tensor,
+        x_pot: torch.Tensor,
+        gene_meta: torch.Tensor,
+        lam_prior: torch.Tensor,
+        train_gene_scale: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Predict full-rank centered H1 delta alongside Unit-Z representation."""
+        zo = self.forward_z(z_dir, z_raw, cov, self_cons, meas, x_pot, gene_meta, lam_prior)
+        scale = train_gene_scale * torch.exp(self.h1_log_scale.clamp(-0.35, 0.35))
+        return zo * scale.unsqueeze(0), zo
+
+
+def bayes_projected_directional_route(
+    delta_core: np.ndarray,
+    delta_disc: np.ndarray,
+    v_hub: np.ndarray | None = None,
+    mu_ood: np.ndarray | None = None,
+    alpha_lo: float = 0.0,
+    alpha_hi: float = 0.85,
+    tau: float = 0.88,
+    q_pow: float = 3.0,
+    s_hub: float = 0.94,
+    a_ood: float = 0.20,
+    eta_shrink: float = -0.15,
+    c_floor: float = 0.08,
+    protected_gene_indices: np.ndarray | None = None,
+    delta_protected: np.ndarray | None = None,
+) -> np.ndarray:
+    """Strength-gated directional routing with closed-form Bayes L2 projection.
+
+    Decouples per-target unit-sphere discriminative direction from Bayes-optimal L2 amplitude:
+    strong perturbations remain anchored to ``delta_core`` (``alpha -> alpha_lo``), while weak
+    and moderate perturbations rotate smoothly toward the full-rank contrastive direction
+    ``delta_disc`` and project amplitude via ``c*(p) = max(c_floor * ||v||, <v, u_out>)``.
+    """
+    rc = np.asarray(delta_core, dtype=np.float32)
+    rd = np.asarray(delta_disc, dtype=np.float32)
+    nb = np.linalg.norm(rc, axis=1, keepdims=True)
+    rc_deb = rc.copy()
+    if v_hub is not None:
+        vh = np.asarray(v_hub, dtype=np.float32)
+        rc_deb = rc_deb - (1.0 - s_hub) * ((rc @ vh) @ vh.T)
+    if mu_ood is not None and a_ood != 0.0:
+        rc_deb = rc_deb - a_ood * np.asarray(mu_ood, dtype=np.float32)[None, :]
+    u_base = rc_deb / np.maximum(np.linalg.norm(rc_deb, axis=1, keepdims=True), 1e-12)
+    u_disc = rd / np.maximum(np.linalg.norm(rd, axis=1, keepdims=True), 1e-12)
+    alpha = alpha_lo + (alpha_hi - alpha_lo) / (1.0 + (nb / max(tau, 1e-6)) ** q_pow)
+    u_mix = (1.0 - alpha) * u_base + alpha * u_disc
+    u_out = u_mix / np.maximum(np.linalg.norm(u_mix, axis=1, keepdims=True), 1e-12)
+    dot_proj = np.maximum(c_floor * nb, (rc * u_out).sum(axis=1, keepdims=True))
+    c_opt = np.minimum(1.02 * nb, dot_proj * np.maximum(0.15, 1.0 - eta_shrink * alpha))
+    out = (c_opt * u_out).astype(np.float32)
+    if protected_gene_indices is not None and len(protected_gene_indices) > 0:
+        src = np.asarray(delta_protected, dtype=np.float32) if delta_protected is not None else rc
+        out[:, protected_gene_indices] = src[:, protected_gene_indices]
+    return out
