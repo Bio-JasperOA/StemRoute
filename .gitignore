@@ -14,3 +14,7 @@ archive/
 *.xlsx
 *.h5ad
 *.tar.gz
+
+# Local run outputs & checkpoints
+stemroute_work/
+checkpoints/

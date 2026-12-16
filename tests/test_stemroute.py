@@ -395,5 +395,42 @@ def test_orthogonal_gradient_decoupled_dsr_zero_gradient_leakage():
     assert router.null_mlp[0].weight.grad is not None and torch.isfinite(router.null_mlp[0].weight.grad).all()
 
 
+def test_cli_quick_mode_and_modular_pipeline(tmp_path):
+    from stemroute.cli import main as cli_main
+
+    cli_main(
+        [
+            "quick-mode",
+            "--workdir",
+            str(tmp_path),
+            "--project-name",
+            "smoke_demo",
+            "--demo",
+            "--rank",
+            "12",
+            "--router-epochs",
+            "5",
+            "--flow-epochs",
+            "4",
+            "--n-cells",
+            "32",
+        ]
+    )
+    proj = tmp_path / "smoke_demo"
+    assert (proj / "stage1_basis" / "shared_basis.npz").exists()
+    assert (proj / "stage2_router" / "stemroute_dsr_ogd.pt").exists()
+    assert (proj / "stage3_predictions" / "predicted_shifts.npz").exists()
+    assert (proj / "stage3_predictions" / "top_predicted_responses.csv").exists()
+    assert (proj / "stage4_flow_ot" / "sampled_singlecell_clouds.npz").exists()
+    assert (proj / "run_manifest.json").exists()
+    preds = np.load(proj / "stage3_predictions" / "predicted_shifts.npz", allow_pickle=True)
+    assert preds["pred_delta"].shape == (12, 128)
+    assert np.all(np.isfinite(preds["pred_delta"]))
+    clouds = np.load(proj / "stage4_flow_ot" / "sampled_singlecell_clouds.npz", allow_pickle=True)
+    assert clouds["perturbed_pca"].shape == (12, 32, 16)
+    assert np.all(np.isfinite(clouds["perturbed_pca"]))
+
+
+
 
 

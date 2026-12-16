@@ -15,9 +15,25 @@ Public submission-grade package implementing:
   - StemRouteFlowSampler : Checkpoint-backed single-cell optimal-transport sampler.
 """
 
+__version__ = "1.0.0"
+
+from .config import (
+    BaseProjectConfig,
+    FlowOTConfig,
+    PredictConfig,
+    PretrainBasisConfig,
+    QuickModeConfig,
+    TrainRouterConfig,
+)
 from .predict import StemRouteFlowSampler, StemRoutePredictor
 
 _LAZY_TORCH_EXPORTS = {
+    "create_demo_dataset": (".pipeline", "create_demo_dataset"),
+    "run_pretrain_basis": (".pipeline", "run_pretrain_basis"),
+    "run_train_router": (".pipeline", "run_train_router"),
+    "run_predict": (".pipeline", "run_predict"),
+    "run_flow_ot": (".pipeline", "run_flow_ot"),
+    "run_quick_mode": (".pipeline", "run_quick_mode"),
     "StemRouteE2E": (".e2e_model", "StemRouteE2E"),
     "StemRouteE2EConfig": (".e2e_model", "StemRouteE2EConfig"),
     "compute_train_vcyc_basis": (".e2e_model", "compute_train_vcyc_basis"),
@@ -57,6 +73,19 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "__version__",
+    "BaseProjectConfig",
+    "PretrainBasisConfig",
+    "TrainRouterConfig",
+    "PredictConfig",
+    "FlowOTConfig",
+    "QuickModeConfig",
+    "create_demo_dataset",
+    "run_pretrain_basis",
+    "run_train_router",
+    "run_predict",
+    "run_flow_ot",
+    "run_quick_mode",
     "StemRouteE2E",
     "StemRouteE2EConfig",
     "compute_train_vcyc_basis",
