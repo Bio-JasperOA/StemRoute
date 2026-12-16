@@ -22,13 +22,17 @@ import torch
 from .config import (
     FlowOTConfig,
     PredictConfig,
+    PrepareDataConfig,
     PretrainBasisConfig,
     QuickModeConfig,
+    ReportConfig,
     TrainRouterConfig,
 )
 from .dsr import OrthogonalGradientDecoupledDSR, orthogonal_gradient_decoupled_loss
 from .e2e_model import compute_train_vcyc_basis
 from .flow_ot import StemRouteFlowOT, sinkhorn_ot_match
+from .io_h5ad import prepare_h5ad_to_bundle
+from .report import generate_html_report
 
 logger = logging.getLogger("stemroute")
 
@@ -442,11 +446,54 @@ def run_flow_ot(config: FlowOTConfig) -> Path:
     return cloud_path
 
 
+def run_prepare_data(config: PrepareDataConfig) -> Path:
+    """Stage 0: Convert raw `.h5ad` AnnData into a leak-free StemRoute `.npz` bundle."""
+    if config.h5ad_path is None:
+        raise FileNotFoundError("Please supply `--h5ad-path` for `prepare-data`.")
+    return prepare_h5ad_to_bundle(
+        h5ad_path=config.h5ad_path,
+        out_npz=config.prepared_bundle_path,
+        pert_key=config.pert_key,
+        ctrl_label=config.ctrl_label,
+        batch_key=config.batch_key,
+        layer=config.layer,
+        gene_symbol_key=config.gene_symbol_key,
+        n_top_genes=config.n_top_genes,
+        pca_dim=config.pca_dim,
+        val_frac=config.val_frac,
+        query_frac=config.query_frac,
+        query_targets=config.query_targets,
+        min_cells_per_target=config.min_cells_per_target,
+        seed=config.seed,
+    )
+
+
+def run_report(config: ReportConfig) -> Path:
+    """Stage 5: Build standalone interactive HTML report for a StemRoute run."""
+    return generate_html_report(project_dir=config.project_dir, out_dir=config.report_dir, top_k=config.top_k)
+
+
 def run_quick_mode(config: QuickModeConfig) -> Dict[str, object]:
-    """Run all four StemRoute stages sequentially in one command (`stemroute quick-mode`)."""
+    """Run all StemRoute stages sequentially in one command (`stemroute quick-mode`)."""
     config.project_dir.mkdir(parents=True, exist_ok=True)
     input_npz = config.input_npz
-    if config.demo or input_npz is None:
+    if config.h5ad_path is not None:
+        input_npz = run_prepare_data(
+            PrepareDataConfig(
+                workdir=config.workdir,
+                project_name=config.project_name,
+                device=config.device,
+                seed=config.seed,
+                h5ad_path=config.h5ad_path,
+                pert_key=config.pert_key,
+                ctrl_label=config.ctrl_label,
+                batch_key=config.batch_key,
+                layer=config.layer,
+                gene_symbol_key=config.gene_symbol_key,
+                n_top_genes=config.n_top_genes,
+            )
+        )
+    elif config.demo or input_npz is None:
         input_npz = create_demo_dataset(config.project_dir / "demo_input.npz", seed=config.seed)
 
     run_pretrain_basis(
@@ -490,12 +537,23 @@ def run_quick_mode(config: QuickModeConfig) -> Dict[str, object]:
             n_cells=config.n_cells,
         )
     )
+    report_html = run_report(
+        ReportConfig(
+            workdir=config.workdir,
+            project_name=config.project_name,
+            device=config.device,
+            seed=config.seed,
+            top_k=config.top_k,
+        )
+    )
     manifest = {
         "project_dir": str(config.project_dir),
+        "input_bundle": str(input_npz),
         "basis": str(config.basis_path),
         "router_checkpoint": str(config.router_ckpt_path),
         "predictions": pred_summary,
         "flow_ot_clouds": str(cloud_path),
+        "html_report": str(report_html),
     }
     manifest_path = config.project_dir / "run_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2))

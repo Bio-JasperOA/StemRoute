@@ -1,15 +1,16 @@
 """Dataclass-based configuration schema for the StemRoute software pipeline.
 
 Follows a modular project-directory layout (`workdir/project_name/...`) so each
-stage (`pretrain-basis`, `train-router`, `predict`, `flow-ot`, and `quick-mode`)
-writes reproducible, self-contained artifacts without cross-stage leakage.
+stage (`prepare-data`, `pretrain-basis`, `train-router`, `predict`, `flow-ot`,
+`report`, and `quick-mode`) writes reproducible, self-contained artifacts
+without cross-stage leakage.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 
 @dataclass
@@ -24,6 +25,10 @@ class BaseProjectConfig:
     @property
     def project_dir(self) -> Path:
         return Path(self.workdir) / self.project_name
+
+    @property
+    def prepared_dir(self) -> Path:
+        return self.project_dir / "stage0_prepared"
 
     @property
     def basis_dir(self) -> Path:
@@ -42,6 +47,14 @@ class BaseProjectConfig:
         return self.project_dir / "stage4_flow_ot"
 
     @property
+    def report_dir(self) -> Path:
+        return self.project_dir / "stage5_report"
+
+    @property
+    def prepared_bundle_path(self) -> Path:
+        return self.prepared_dir / "prepared_bundle.npz"
+
+    @property
     def basis_path(self) -> Path:
         return self.basis_dir / "shared_basis.npz"
 
@@ -56,6 +69,28 @@ class BaseProjectConfig:
     @property
     def flow_ckpt_path(self) -> Path:
         return self.flow_dir / "stemroute_flow_ot.pt"
+
+    @property
+    def report_html_path(self) -> Path:
+        return self.report_dir / "stemroute_report.html"
+
+
+@dataclass
+class PrepareDataConfig(BaseProjectConfig):
+    """Stage 0: Convert raw single-cell `.h5ad` (AnnData) into a leak-free StemRoute bundle."""
+
+    h5ad_path: Optional[Path] = None
+    pert_key: str = "target_gene"
+    ctrl_label: str = "non-targeting"
+    batch_key: Optional[str] = None
+    layer: Optional[str] = None
+    gene_symbol_key: Optional[str] = None
+    n_top_genes: int = 2500
+    pca_dim: int = 32
+    val_frac: float = 0.15
+    query_frac: float = 0.20
+    query_targets: Optional[Tuple[str, ...]] = None
+    min_cells_per_target: int = 5
 
 
 @dataclass
@@ -110,9 +145,23 @@ class FlowOTConfig(BaseProjectConfig):
 
 
 @dataclass
+class ReportConfig(BaseProjectConfig):
+    """Stage 5: Generate standalone interactive HTML analysis report."""
+
+    top_k: int = 10
+
+
+@dataclass
 class QuickModeConfig(BaseProjectConfig):
     """One-command end-to-end StemRoute pipeline (`quick-mode`)."""
 
+    h5ad_path: Optional[Path] = None
+    pert_key: str = "target_gene"
+    ctrl_label: str = "non-targeting"
+    batch_key: Optional[str] = None
+    layer: Optional[str] = None
+    gene_symbol_key: Optional[str] = None
+    n_top_genes: int = 2500
     input_npz: Optional[Path] = None
     demo: bool = False
     rank: int = 32

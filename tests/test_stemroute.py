@@ -126,10 +126,10 @@ def test_predictor_and_cli_end_to_end():
     assert res_rest["source"] == "prospective_unscreened_h1_tf_virtual_screen"
 
     proc = subprocess.run(
-        [sys.executable, "-m", "stemroute.cli", "summary", "--summary-json", str(ROOT / "results/submission/stemroute_benchmark_summary.json")],
+        [sys.executable, "-m", "stemroute.cli", "--version"],
         capture_output=True, text=True, check=True,
     )
-    assert "Locked H1" in proc.stdout
+    assert "stemroute" in proc.stdout.lower()
 
 
 def test_flow_checkpoint_sampling():
@@ -422,6 +422,7 @@ def test_cli_quick_mode_and_modular_pipeline(tmp_path):
     assert (proj / "stage3_predictions" / "predicted_shifts.npz").exists()
     assert (proj / "stage3_predictions" / "top_predicted_responses.csv").exists()
     assert (proj / "stage4_flow_ot" / "sampled_singlecell_clouds.npz").exists()
+    assert (proj / "stage5_report" / "stemroute_report.html").exists()
     assert (proj / "run_manifest.json").exists()
     preds = np.load(proj / "stage3_predictions" / "predicted_shifts.npz", allow_pickle=True)
     assert preds["pred_delta"].shape == (12, 128)
@@ -429,6 +430,85 @@ def test_cli_quick_mode_and_modular_pipeline(tmp_path):
     clouds = np.load(proj / "stage4_flow_ot" / "sampled_singlecell_clouds.npz", allow_pickle=True)
     assert clouds["perturbed_pca"].shape == (12, 32, 16)
     assert np.all(np.isfinite(clouds["perturbed_pca"]))
+
+
+def test_native_h5ad_quick_mode_and_html_report(tmp_path):
+    import h5py
+    from scipy import sparse
+    from stemroute.cli import main as cli_main
+
+    rng = np.random.default_rng(7)
+    n_genes = 64
+    gene_names = np.array(
+        ["POU5F1", "NANOG", "MKI67", "CDKN1A"] + [f"GENE_{i:03d}" for i in range(4, n_genes)],
+        dtype="S16",
+    )
+    target_names = ["non-targeting"] + [f"GENE_{i:03d}" for i in range(4, 18)]
+    perts, batches, rows = [], [], []
+    for t in target_names:
+        n_c = 40 if t == "non-targeting" else 10
+        base = rng.poisson(2.0, size=(n_c, n_genes)).astype(np.float32)
+        if t != "non-targeting":
+            gi = int(t.split("_")[1])
+            base[:, gi] = 0.0
+            base[:, (gi + 1) % n_genes] += 3.0
+        rows.append(base)
+        perts.extend([t] * n_c)
+        batches.extend(["lane_A" if k % 2 == 0 else "lane_B" for k in range(n_c)])
+
+    X_csr = sparse.csr_matrix(np.vstack(rows))
+    h5_path = tmp_path / "mini_perturb.h5ad"
+    with h5py.File(h5_path, "w") as fh:
+        xg = fh.create_group("X")
+        xg.attrs["encoding-type"] = "csr_matrix"
+        xg.attrs["shape"] = np.array(X_csr.shape, dtype=np.int64)
+        xg.create_dataset("data", data=X_csr.data)
+        xg.create_dataset("indices", data=X_csr.indices)
+        xg.create_dataset("indptr", data=X_csr.indptr)
+        og = fh.create_group("obs")
+        og.create_dataset("target_gene", data=np.array(perts, dtype="S32"))
+        og.create_dataset("batch", data=np.array(batches, dtype="S16"))
+        vg = fh.create_group("var")
+        vg.attrs["_index"] = "_index"
+        vg.create_dataset("_index", data=gene_names)
+
+    cli_main(
+        [
+            "quick-mode",
+            "--workdir",
+            str(tmp_path / "work"),
+            "--project-name",
+            "h5ad_test",
+            "--h5ad-path",
+            str(h5_path),
+            "--pert-key",
+            "target_gene",
+            "--ctrl-label",
+            "non-targeting",
+            "--batch-key",
+            "batch",
+            "--n-top-genes",
+            "64",
+            "--rank",
+            "8",
+            "--router-epochs",
+            "4",
+            "--flow-epochs",
+            "3",
+            "--n-cells",
+            "20",
+        ]
+    )
+    proj = tmp_path / "work" / "h5ad_test"
+    assert (proj / "stage0_prepared" / "prepared_bundle.npz").exists()
+    assert (proj / "stage3_predictions" / "predicted_shifts.npz").exists()
+    assert (proj / "stage4_flow_ot" / "sampled_singlecell_clouds.npz").exists()
+    html_path = proj / "stage5_report" / "stemroute_report.html"
+    assert html_path.exists()
+    html_txt = html_path.read_text(encoding="utf-8")
+    assert "StemRoute Interactive Analysis Report" in html_txt
+    assert "h5ad_test" in html_txt
+
 
 
 

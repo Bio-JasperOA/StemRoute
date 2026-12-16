@@ -10,8 +10,8 @@
 
 | | | | |
 | :--- | :--- | :--- | :--- |
-| **Version** | [![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](CHANGELOG.md) [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org) | **Backend** | [![PyTorch](https://img.shields.io/badge/PyTorch-2.2%2B-EE4C2C.svg)](https://pytorch.org) [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-lightgrey.svg)](pyproject.toml) |
-| **License** | [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) | **Community** | [![Issues](https://img.shields.io/github/issues/Bio-JasperOA/StemRoute)](https://github.com/Bio-JasperOA/StemRoute/issues) [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/Bio-JasperOA/StemRoute/pulls) |
+| **Version** | [![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](CHANGELOG.md) [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org) | **Container** | [![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg)](Dockerfile) [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-lightgrey.svg)](pyproject.toml) |
+| **License** | [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![PyTorch](https://img.shields.io/badge/PyTorch-2.2%2B-EE4C2C.svg)](https://pytorch.org) | **Community** | [![Issues](https://img.shields.io/github/issues/Bio-JasperOA/StemRoute)](https://github.com/Bio-JasperOA/StemRoute/issues) [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/Bio-JasperOA/StemRoute/pulls) |
 
 `StemRoute` is a modular, leak-free Python framework for predicting genome-wide transcriptional responses and single-cell fate transitions under genetic perturbations in human pluripotent stem cells (hESCs/hiPSCs) and somatic lineages.
 
@@ -28,8 +28,8 @@
 - **State-Conditioned Single-Cell Optimal Transport (`OT-CFM`)**  
   Transports resting control cells into perturbed single-cell distributions via entropic mini-batch Sinkhorn optimal transport and state–perturbation cross-attention, preserving bimodal fate heterogeneity.
 
-- **Combinatorial & Full-Genome Modularity**  
-  Includes a permutation-invariant set-attention epistasis encoder (`StemRouteComboNet`), a scalable full-genome readout decoder (`FullGenomeDecoder`), and a `quick-mode` CLI pipeline.
+- **Native `.h5ad` Ingestion & Interactive HTML Reports**  
+  Directly ingests standard AnnData (`.h5ad`) perturbation screens with batch-matched control subtraction and automatically generates a self-contained interactive HTML report (`stemroute report-view`).
 
 ---
 
@@ -73,23 +73,29 @@ stemroute --version
 
 ### 1. One-command pipeline (`quick-mode`)
 
-Verify your installation end-to-end on a built-in synthetic multi-channel dataset (no external downloads required):
+Run the complete pipeline directly from a raw single-cell AnnData (`.h5ad`) file and open the interactive HTML report:
+
+```bash
+stemroute quick-mode \
+    --workdir stemroute_work \
+    --project-name my_hesc_project \
+    --h5ad-path path/to/perturb_atlas.h5ad \
+    --pert-key target_gene \
+    --ctrl-label non-targeting \
+    --batch-key batch
+
+stemroute report-view stemroute_work/my_hesc_project/stage5_report
+```
+
+Or verify your installation immediately on the built-in synthetic demo dataset (zero external downloads required):
 
 ```bash
 stemroute quick-mode \
     --workdir stemroute_work \
     --project-name demo_run \
     --demo
-```
 
-To run the full four-stage pipeline on your own prepared `.npz` perturbation bundle (see [docs/usage.md](docs/usage.md) for the exact input schema):
-
-```bash
-stemroute quick-mode \
-    --workdir stemroute_work \
-    --project-name my_hesc_project \
-    --input-npz path/to/my_perturbation_bundle.npz \
-    --device auto
+stemroute report-view stemroute_work/demo_run/stage5_report
 ```
 
 ### 2. Step-by-step modular CLI
@@ -97,33 +103,46 @@ stemroute quick-mode \
 Each stage can also be executed independently, mirroring a reproducible multi-step workflow:
 
 ```bash
-# Stage 1: Learn shared orthogonal basis U_S from external screens
+# Stage 0: Convert raw .h5ad into a leak-free StemRoute bundle
+stemroute prepare-data \
+    --workdir stemroute_work \
+    --project-name my_project \
+    --h5ad-path path/to/perturb_atlas.h5ad \
+    --pert-key target_gene \
+    --ctrl-label non-targeting \
+    --batch-key batch
+
+# Stage 1: Learn shared orthogonal basis U_S
 stemroute pretrain-basis \
     --workdir stemroute_work \
     --project-name my_project \
-    --pretrain-matrix-path path/to/external_screens.npz \
+    --pretrain-matrix-path stemroute_work/my_project/stage0_prepared/prepared_bundle.npz \
     --rank 64
 
 # Stage 2: Train Dual-Subspace OGD Conservation Router
 stemroute train-router \
     --workdir stemroute_work \
     --project-name my_project \
-    --train-data-path path/to/train_bundle.npz \
+    --train-data-path stemroute_work/my_project/stage0_prepared/prepared_bundle.npz \
     --epochs 40
 
 # Stage 3: Predict transcriptional shifts for unseen targets
 stemroute predict \
     --workdir stemroute_work \
     --project-name my_project \
-    --query-data-path path/to/query_bundle.npz \
+    --query-data-path stemroute_work/my_project/stage0_prepared/prepared_bundle.npz \
     --top-k 10
 
 # Stage 4: Sample single-cell distributions via Sinkhorn OT-CFM
 stemroute flow-ot \
     --workdir stemroute_work \
     --project-name my_project \
-    --singlecell-data-path path/to/control_manifold.npz \
+    --singlecell-data-path stemroute_work/my_project/stage0_prepared/prepared_bundle.npz \
     --n-cells 200
+
+# Stage 5: Generate and view interactive HTML report
+stemroute report --workdir stemroute_work --project-name my_project
+stemroute report-view stemroute_work/my_project/stage5_report
 ```
 
 ### 3. Python API
@@ -161,13 +180,17 @@ loss_s, loss_p = orthogonal_gradient_decoupled_loss(y_s, y_p, y_true, vt_proj)
 
 ```text
 StemRoute/
+├── .github/workflows/    # Automated CI tests
+├── Dockerfile            # Reproducible container image
 ├── assets/               # Official logo and method schematic
 ├── docs/                 # Input schema and software usage guide
 ├── notebooks/            # Interactive quickstart walkthrough
 ├── src/stemroute/
-│   ├── cli.py            # Modular CLI (quick-mode, pretrain-basis, train-router, predict, flow-ot)
+│   ├── cli.py            # Modular CLI (quick-mode, prepare-data, pretrain-basis, train-router, predict, flow-ot, report, report-view)
 │   ├── config.py         # Dataclass pipeline configuration objects
-│   ├── pipeline.py       # End-to-end 4-stage execution engine
+│   ├── io_h5ad.py        # Native AnnData (.h5ad) ingestion & batch-matched preprocessing
+│   ├── pipeline.py       # End-to-end multi-stage execution engine
+│   ├── report.py         # Interactive offline HTML report generator & viewer
 │   ├── dsr.py            # DualSubspaceConservationRouter & OrthogonalGradientDecoupledDSR
 │   ├── e2e_model.py      # StemRouteE2E, V_cyc basis & single-forward uncertainty
 │   ├── foundation.py     # Multi-atlas translators, Token Transformer & Bayes directional routing
@@ -175,7 +198,7 @@ StemRoute/
 │   ├── flow_ot.py        # State-conditioned Sinkhorn OT-CFM single-cell flow
 │   ├── combo.py          # StemRouteComboNet & FullGenomeDecoder
 │   └── predict.py        # High-level inference & single-cell sampling helpers
-└── tests/                # Automated unit and end-to-end CLI tests
+└── tests/                # Automated unit, .h5ad ingestion, HTML report & CLI tests
 ```
 
 ---

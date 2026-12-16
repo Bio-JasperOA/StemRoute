@@ -11,17 +11,22 @@ from . import __version__
 from .config import (
     FlowOTConfig,
     PredictConfig,
+    PrepareDataConfig,
     PretrainBasisConfig,
     QuickModeConfig,
+    ReportConfig,
     TrainRouterConfig,
 )
 from .pipeline import (
     run_flow_ot,
     run_predict,
+    run_prepare_data,
     run_pretrain_basis,
     run_quick_mode,
+    run_report,
     run_train_router,
 )
+from .report import serve_report
 
 
 def _configure_logging(verbose: bool = False) -> None:
@@ -48,16 +53,37 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    # 1. quick-mode (one-command full pipeline)
-    p_qm = sub.add_parser("quick-mode", help="Run all four StemRoute stages sequentially in one command")
+    # 0. quick-mode (one-command full pipeline: .h5ad OR .npz OR --demo -> HTML report!)
+    p_qm = sub.add_parser("quick-mode", help="Run the complete StemRoute pipeline + interactive HTML report")
     _add_common_args(p_qm)
-    p_qm.add_argument("--input-npz", type=Path, default=None, help="Input multi-channel perturbation bundle (.npz)")
+    p_qm.add_argument("--h5ad-path", type=Path, default=None, help="Raw single-cell perturbation .h5ad (AnnData) file")
+    p_qm.add_argument("--pert-key", type=str, default="target_gene", help="obs column containing perturbation labels")
+    p_qm.add_argument("--ctrl-label", type=str, default="non-targeting", help="Control label in obs[pert-key]")
+    p_qm.add_argument("--batch-key", type=str, default=None, help="Optional obs column for batch-matched control subtraction")
+    p_qm.add_argument("--layer", type=str, default=None, help="Optional AnnData layer name (defaults to X)")
+    p_qm.add_argument("--gene-symbol-key", type=str, default=None, help="Optional var column for gene symbols")
+    p_qm.add_argument("--n-top-genes", type=int, default=2500, help="Gene universe size when ingesting .h5ad")
+    p_qm.add_argument("--input-npz", type=Path, default=None, help="Pre-built multi-channel perturbation bundle (.npz)")
     p_qm.add_argument("--demo", action="store_true", help="Run on a self-contained synthetic demo dataset")
     p_qm.add_argument("--rank", type=int, default=32, help="Shared orthogonal subspace rank")
     p_qm.add_argument("--router-epochs", type=int, default=25, help="DSR-OGD training epochs")
     p_qm.add_argument("--flow-epochs", type=int, default=20, help="OT-CFM training epochs")
     p_qm.add_argument("--n-cells", type=int, default=100, help="Single cells to sample per target")
     p_qm.add_argument("--top-k", type=int, default=8, help="Top up/down genes recorded per target")
+
+    # 1. prepare-data (Stage 0: native .h5ad ingestion)
+    p_s0 = sub.add_parser("prepare-data", help="Stage 0: Convert raw single-cell .h5ad into a leak-free StemRoute bundle")
+    _add_common_args(p_s0)
+    p_s0.add_argument("--h5ad-path", type=Path, required=True, help="Path to single-cell perturbation .h5ad file")
+    p_s0.add_argument("--pert-key", type=str, default="target_gene", help="obs column for perturbation target labels")
+    p_s0.add_argument("--ctrl-label", type=str, default="non-targeting", help="Control label in obs[pert-key]")
+    p_s0.add_argument("--batch-key", type=str, default=None, help="Optional obs column for batch-matched control subtraction")
+    p_s0.add_argument("--layer", type=str, default=None, help="Optional AnnData layer name")
+    p_s0.add_argument("--gene-symbol-key", type=str, default=None, help="Optional var column for gene symbols")
+    p_s0.add_argument("--n-top-genes", type=int, default=2500, help="Number of genes retained in evaluation universe")
+    p_s0.add_argument("--pca-dim", type=int, default=32, help="Control single-cell PCA dimensionality")
+    p_s0.add_argument("--query-targets", type=str, nargs="*", default=None, help="Optional explicit list of query target symbols")
+    p_s0.add_argument("--min-cells-per-target", type=int, default=5, help="Minimum cells required per perturbation")
 
     # 2. pretrain-basis (Stage 1)
     p_s1 = sub.add_parser("pretrain-basis", help="Stage 1: Learn shared orthogonal subspace basis U_S")
@@ -93,6 +119,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_s4.add_argument("--n-cells", type=int, default=200, help="Cells to sample per target")
     p_s4.add_argument("--n-steps", type=int, default=8, help="ODE integration steps")
 
+    # 6. report (Stage 5)
+    p_s5 = sub.add_parser("report", help="Stage 5: Generate standalone interactive HTML analysis report")
+    _add_common_args(p_s5)
+    p_s5.add_argument("--top-k", type=int, default=10, help="Top up/down genes per target in report")
+
+    # 7. report-view (mirrors `gsmap report-view`)
+    p_rv = sub.add_parser("report-view", help="Serve a generated StemRoute HTML report in a local web server")
+    p_rv.add_argument("report_path", type=Path, help="Path to stage5_report directory or stemroute_report.html")
+    p_rv.add_argument("--port", type=int, default=8765, help="Local HTTP port")
+
     return parser
 
 
@@ -108,6 +144,13 @@ def main(argv: list[str] | None = None) -> None:
                 project_name=args.project_name,
                 device=args.device,
                 seed=args.seed,
+                h5ad_path=args.h5ad_path,
+                pert_key=args.pert_key,
+                ctrl_label=args.ctrl_label,
+                batch_key=args.batch_key,
+                layer=args.layer,
+                gene_symbol_key=args.gene_symbol_key,
+                n_top_genes=args.n_top_genes,
                 input_npz=args.input_npz,
                 demo=args.demo,
                 rank=args.rank,
@@ -118,6 +161,26 @@ def main(argv: list[str] | None = None) -> None:
             )
         )
         print(json.dumps(res, indent=2))
+    elif args.cmd == "prepare-data":
+        out = run_prepare_data(
+            PrepareDataConfig(
+                workdir=args.workdir,
+                project_name=args.project_name,
+                device=args.device,
+                seed=args.seed,
+                h5ad_path=args.h5ad_path,
+                pert_key=args.pert_key,
+                ctrl_label=args.ctrl_label,
+                batch_key=args.batch_key,
+                layer=args.layer,
+                gene_symbol_key=args.gene_symbol_key,
+                n_top_genes=args.n_top_genes,
+                pca_dim=args.pca_dim,
+                query_targets=tuple(args.query_targets) if args.query_targets else None,
+                min_cells_per_target=args.min_cells_per_target,
+            )
+        )
+        print(out)
     elif args.cmd == "pretrain-basis":
         out = run_pretrain_basis(
             PretrainBasisConfig(
@@ -176,6 +239,19 @@ def main(argv: list[str] | None = None) -> None:
             )
         )
         print(out)
+    elif args.cmd == "report":
+        out = run_report(
+            ReportConfig(
+                workdir=args.workdir,
+                project_name=args.project_name,
+                device=args.device,
+                seed=args.seed,
+                top_k=args.top_k,
+            )
+        )
+        print(out)
+    elif args.cmd == "report-view":
+        serve_report(args.report_path, port=args.port)
 
 
 if __name__ == "__main__":
