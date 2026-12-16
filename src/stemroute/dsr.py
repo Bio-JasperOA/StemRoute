@@ -179,3 +179,77 @@ def oof_orthogonal_nullspace_loss(
     l_mse = F.mse_loss(y_pred_null, y_true_null)
     l_cos = (1.0 - F.cosine_similarity(y_pred_null, y_true_null, dim=-1, eps=1e-6)).mean()
     return l_mse + float(cos_weight) * l_cos
+
+
+class OrthogonalGradientDecoupledDSR(DualSubspaceConservationRouter):
+    """Dual-Subspace Conservation Router with Orthogonal Gradient Decoupling (StemRoute-DSR-OGD).
+
+    Eliminates destructive MSE-vs-contrastive gradient interference by decoupling
+    backpropagation across the strictly orthogonal training-defined subspaces
+    ``S = span(V_tr)`` and ``S_perp = span(V_proj)^perp``:
+      - ``y_S`` is optimized strictly with L2/MAE + biological program fidelity in ``S``.
+      - ``y_P`` is projected via ``Pi_{S_perp}`` and optimized against ``y_S.detach() + y_P``
+        with OOF-ONS + symmetric retrieval InfoNCE so target-specific discrimination
+        resolves residual ambiguity in ``S_perp`` without corrupting ``y_S``.
+    """
+
+    def forward_decoupled(
+        self,
+        cons_branches: torch.Tensor,
+        native_branch: torch.Tensor,
+        target_ctx: torch.Tensor,
+        null_feat: torch.Tensor,
+        vt_full: torch.Tensor,
+        vt_proj: torch.Tensor,
+        s_norm: torch.Tensor,
+        lam_prior: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return ``(y_hat, y_hat_ogd, y_s, y_p, alpha_g, gamma_k)`` where ``y_hat_ogd = y_s.detach() + y_p``."""
+        y_hat, y_s, y_p, alpha_g, gamma_k = self.forward(
+            cons_branches=cons_branches,
+            native_branch=native_branch,
+            target_ctx=target_ctx,
+            null_feat=null_feat,
+            vt_full=vt_full,
+            vt_proj=vt_proj,
+            s_norm=s_norm,
+            lam_prior=lam_prior,
+        )
+        y_hat_ogd = y_s.detach() + y_p
+        return y_hat, y_hat_ogd, y_s, y_p, alpha_g, gamma_k
+
+
+def orthogonal_gradient_decoupled_loss(
+    y_s: torch.Tensor,
+    y_p: torch.Tensor,
+    y_true: torch.Tensor,
+    vt_oof: torch.Tensor,
+    ret_mask: Optional[torch.Tensor] = None,
+    tau: float = 0.045,
+    oof_weight: float = 1.0,
+    nce_weight: float = 0.02,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Compute decoupled shared-subspace (L_S) and orthogonal-nullspace (L_P) objectives.
+
+    Returns ``(loss_shared, loss_nullspace)`` where ``loss_nullspace`` depends on
+    ``y_s.detach() + y_p`` so contrastive gradients never propagate into ``y_s``.
+    """
+    y_true_s = (y_true @ vt_oof.T) @ vt_oof
+    y_s_proj = (y_s @ vt_oof.T) @ vt_oof
+    loss_s = F.mse_loss(y_s_proj, y_true_s)
+
+    loss_oof = oof_orthogonal_nullspace_loss(y_p, y_true, vt_oof)
+    y_comb = y_s.detach() + y_p
+    if ret_mask is not None:
+        pred_r = y_comb[:, ret_mask]
+        true_r = y_true[:, ret_mask]
+    else:
+        pred_r = y_comb
+        true_r = y_true
+    pn = F.normalize(pred_r, dim=-1, eps=1e-6)
+    yn = F.normalize(true_r, dim=-1, eps=1e-6)
+    logits = (pn @ yn.T) / float(tau)
+    labels = torch.arange(y_true.shape[0], device=y_true.device)
+    l_nce = 0.5 * (F.cross_entropy(logits, labels) + F.cross_entropy(logits.T, labels))
+    loss_p = float(oof_weight) * loss_oof + float(nce_weight) * l_nce
+    return loss_s, loss_p

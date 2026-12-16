@@ -41,7 +41,9 @@ _LAZY_TORCH_EXPORTS = {
     "pluripotent_svd_impute_unitz": (".foundation", "pluripotent_svd_impute_unitz"),
     "conservation_routed_foundation_fuse": (".foundation", "conservation_routed_foundation_fuse"),
     "DualSubspaceConservationRouter": (".dsr", "DualSubspaceConservationRouter"),
+    "OrthogonalGradientDecoupledDSR": (".dsr", "OrthogonalGradientDecoupledDSR"),
     "oof_orthogonal_nullspace_loss": (".dsr", "oof_orthogonal_nullspace_loss"),
+    "orthogonal_gradient_decoupled_loss": (".dsr", "orthogonal_gradient_decoupled_loss"),
 }
 
 
@@ -78,7 +80,9 @@ __all__ = [
     "pluripotent_svd_impute_unitz",
     "conservation_routed_foundation_fuse",
     "DualSubspaceConservationRouter",
+    "OrthogonalGradientDecoupledDSR",
     "oof_orthogonal_nullspace_loss",
+    "orthogonal_gradient_decoupled_loss",
     "StemRoutePredictor",
     "StemRouteFlowSampler",
 ]

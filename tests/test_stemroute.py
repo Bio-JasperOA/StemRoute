@@ -13,6 +13,7 @@ import torch
 from stemroute import (
     CrossLineageGeneProgramTransformer,
     DualSubspaceConservationRouter,
+    OrthogonalGradientDecoupledDSR,
     DualTempMetricNet,
     FullGenomeDecoder,
     NullspaceGeneTranslator,
@@ -32,6 +33,7 @@ from stemroute import (
     compute_train_vcyc_basis,
     conservation_routed_foundation_fuse,
     oof_orthogonal_nullspace_loss,
+    orthogonal_gradient_decoupled_loss,
     pluripotent_svd_impute_unitz,
     sinkhorn_ot_match,
     three_band_spectral_equalize,
@@ -354,6 +356,42 @@ def test_dual_subspace_conservation_router_orthogonality_and_oof_ons():
     loss = oof_orthogonal_nullspace_loss(y_p, y_true, vt)
     loss.backward()
     assert torch.isfinite(loss)
+    assert router.null_mlp[0].weight.grad is not None and torch.isfinite(router.null_mlp[0].weight.grad).all()
+
+
+def test_orthogonal_gradient_decoupled_dsr_zero_gradient_leakage():
+    torch.manual_seed(23)
+    B, K_cons, G, R = 8, 4, 80, 16
+    q_mat, _ = torch.linalg.qr(torch.randn(G, R))
+    vt = q_mat.T
+    s_norm = torch.linspace(1.0, 0.1, R)
+    router = OrthogonalGradientDecoupledDSR(
+        n_genes=G, n_spec=R, n_conserved_branches=K_cons, d_target_ctx=10, d_null_feat=6
+    )
+    cons_b = torch.randn(B, K_cons, G) * 0.05
+    nat_b = torch.randn(B, G) * 0.05
+    t_ctx = torch.randn(B, 10)
+    n_feat = torch.randn(B, G, 6) * 0.05
+    lam_p = torch.linspace(0.05, 0.95, G)
+    y_true = torch.randn(B, G) * 0.05
+
+    y_hat, y_hat_ogd, y_s, y_p, _, _ = router.forward_decoupled(
+        cons_b, nat_b, t_ctx, n_feat, vt, vt, s_norm, lam_p
+    )
+    assert torch.allclose(y_hat, y_hat_ogd, atol=1e-6)
+    assert torch.allclose((y_s * y_p).sum(dim=-1), torch.zeros(B), atol=1e-5)
+    # Pythagorean decomposition check: ||y_hat - y||^2 == ||y_s - y_s*||^2 + ||y_p - y_p*||^2
+    y_true_s = (y_true @ vt.T) @ vt
+    y_true_p = y_true - y_true_s
+    lhs = ((y_hat - y_true) ** 2).sum(dim=-1)
+    rhs = ((y_s - y_true_s) ** 2).sum(dim=-1) + ((y_p - y_true_p) ** 2).sum(dim=-1)
+    assert torch.allclose(lhs, rhs, atol=1e-5)
+
+    # Contrastive nullspace loss must NOT leak gradients into shared SWPC parameters!
+    _, loss_p = orthogonal_gradient_decoupled_loss(y_s, y_p, y_true, vt)
+    router.zero_grad()
+    loss_p.backward()
+    assert router.swpc_a0.grad is None
     assert router.null_mlp[0].weight.grad is not None and torch.isfinite(router.null_mlp[0].weight.grad).all()
 
 
