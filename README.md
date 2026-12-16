@@ -180,7 +180,6 @@ loss_s, loss_p = orthogonal_gradient_decoupled_loss(y_s, y_p, y_true, vt_proj)
 
 ```text
 StemRoute/
-├── .github/workflows/    # Automated CI tests
 ├── Dockerfile            # Reproducible container image
 ├── assets/               # Official logo and method schematic
 ├── docs/                 # Input schema and software usage guide
