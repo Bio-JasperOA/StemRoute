@@ -2,8 +2,7 @@
 
 Follows a modular project-directory layout (`workdir/project_name/...`) so each
 stage (`prepare-data`, `pretrain-basis`, `train-router`, `predict`, `flow-ot`,
-`report`, and `quick-mode`) writes reproducible, self-contained artifacts
-without cross-stage leakage.
+and `quick-mode`) writes reproducible, atomic artifacts without cross-stage leakage.
 """
 
 from __future__ import annotations
@@ -47,10 +46,6 @@ class BaseProjectConfig:
         return self.project_dir / "stage4_flow_ot"
 
     @property
-    def report_dir(self) -> Path:
-        return self.project_dir / "stage5_report"
-
-    @property
     def prepared_bundle_path(self) -> Path:
         return self.prepared_dir / "prepared_bundle.npz"
 
@@ -71,8 +66,8 @@ class BaseProjectConfig:
         return self.flow_dir / "stemroute_flow_ot.pt"
 
     @property
-    def report_html_path(self) -> Path:
-        return self.report_dir / "stemroute_report.html"
+    def qc_metrics_path(self) -> Path:
+        return self.project_dir / "qc_metrics.json"
 
 
 @dataclass
@@ -91,6 +86,7 @@ class PrepareDataConfig(BaseProjectConfig):
     query_frac: float = 0.20
     query_targets: Optional[Tuple[str, ...]] = None
     min_cells_per_target: int = 5
+    chunk_size: int = 8192
 
 
 @dataclass
@@ -99,9 +95,6 @@ class PretrainBasisConfig(BaseProjectConfig):
 
     pretrain_matrix_path: Optional[Path] = None
     rank: int = 64
-    epochs: int = 20
-    batch_size: int = 64
-    lr: float = 1e-3
 
 
 @dataclass
@@ -114,8 +107,6 @@ class TrainRouterConfig(BaseProjectConfig):
     batch_size: int = 32
     lr: float = 1.5e-3
     weight_decay: float = 1e-2
-    hidden_dim: int = 256
-    null_hidden: int = 128
     vcyc_rank: int = 4
     temperature: float = 0.08
 
@@ -142,13 +133,6 @@ class FlowOTConfig(BaseProjectConfig):
     n_cells: int = 200
     n_steps: int = 8
     sinkhorn_eps: float = 0.25
-
-
-@dataclass
-class ReportConfig(BaseProjectConfig):
-    """Stage 5: Generate standalone interactive HTML analysis report."""
-
-    top_k: int = 10
 
 
 @dataclass

@@ -30,6 +30,8 @@ Running `stemroute quick-mode --workdir work --project-name my_run` creates a de
 
 ```text
 work/my_run/
+├── stage0_prepared/
+│   └── prepared_bundle.npz           # Leak-free bundle created by `prepare-data` (when using .h5ad)
 ├── stage1_basis/
 │   └── shared_basis.npz              # Orthonormal basis V_S and normalized singular spectrum
 ├── stage2_router/
@@ -40,12 +42,26 @@ work/my_run/
 ├── stage4_flow_ot/
 │   ├── stemroute_flow_ot.pt          # Trained Sinkhorn OT-CFM velocity network
 │   └── sampled_singlecell_clouds.npz # Transported single-cell clouds per query target
+├── qc_metrics.json                   # Orthogonality residuals, split-disjointness audit & timings
 └── run_manifest.json                 # Paths to all stage artifacts
 ```
 
 ---
 
-## 3. Additional Python Modules
+## 3. Native Rust Edition (`stemroute-rs`)
+
+For lightweight, zero-dependency HPC inference on CPU clusters:
+
+```bash
+cd rust/stemroute-rs
+cargo build --release
+./target/release/stemroute-rs demo --workdir stemroute_rs_work --project-name demo_run
+./target/release/stemroute-rs benchmark --targets 100 --genes 2500 --rank 128
+```
+
+---
+
+## 4. Additional Python Modules
 
 ### Single-Cell Optimal Transport (`StemRouteFlowOT`)
 

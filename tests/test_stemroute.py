@@ -422,8 +422,11 @@ def test_cli_quick_mode_and_modular_pipeline(tmp_path):
     assert (proj / "stage3_predictions" / "predicted_shifts.npz").exists()
     assert (proj / "stage3_predictions" / "top_predicted_responses.csv").exists()
     assert (proj / "stage4_flow_ot" / "sampled_singlecell_clouds.npz").exists()
-    assert (proj / "stage5_report" / "stemroute_report.html").exists()
+    assert (proj / "qc_metrics.json").exists()
     assert (proj / "run_manifest.json").exists()
+    import json
+    qc = json.loads((proj / "qc_metrics.json").read_text())
+    assert qc["stage3_predictions"]["max_orthogonality_residual"] < 1e-4
     preds = np.load(proj / "stage3_predictions" / "predicted_shifts.npz", allow_pickle=True)
     assert preds["pred_delta"].shape == (12, 128)
     assert np.all(np.isfinite(preds["pred_delta"]))
@@ -432,7 +435,8 @@ def test_cli_quick_mode_and_modular_pipeline(tmp_path):
     assert np.all(np.isfinite(clouds["perturbed_pca"]))
 
 
-def test_native_h5ad_quick_mode_and_html_report(tmp_path):
+def test_native_h5ad_streaming_and_qc_audit(tmp_path):
+    import json
     import h5py
     from scipy import sparse
     from stemroute.cli import main as cli_main
@@ -503,11 +507,9 @@ def test_native_h5ad_quick_mode_and_html_report(tmp_path):
     assert (proj / "stage0_prepared" / "prepared_bundle.npz").exists()
     assert (proj / "stage3_predictions" / "predicted_shifts.npz").exists()
     assert (proj / "stage4_flow_ot" / "sampled_singlecell_clouds.npz").exists()
-    html_path = proj / "stage5_report" / "stemroute_report.html"
-    assert html_path.exists()
-    html_txt = html_path.read_text(encoding="utf-8")
-    assert "StemRoute Interactive Analysis Report" in html_txt
-    assert "h5ad_test" in html_txt
+    qc = json.loads((proj / "qc_metrics.json").read_text())
+    assert qc["stage2_router"]["split_overlap_targets"] == 0
+    assert qc["stage3_predictions"]["max_orthogonality_residual"] < 1e-4
 
 
 

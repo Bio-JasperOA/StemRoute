@@ -1,0 +1,16 @@
+[package]
+name = "stemroute-rs"
+version = "1.0.0"
+edition = "2021"
+description = "High-performance native Rust engine for StemRoute Dual-Subspace Conservation Routing, SWPC spectral calibration, and Log-Domain Sinkhorn Optimal Transport"
+license = "MIT"
+repository = "https://github.com/Bio-JasperOA/StemRoute"
+
+[[bin]]
+name = "stemroute-rs"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

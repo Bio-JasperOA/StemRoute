@@ -18,3 +18,7 @@ archive/
 # Local run outputs & checkpoints
 stemroute_work/
 checkpoints/
+
+# Rust build artifacts
+rust/stemroute-rs/target/
+stemroute_rs_work/
