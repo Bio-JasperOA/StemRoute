@@ -1,10 +1,26 @@
-# StemRoute: Conservation-Routed Perturbation & Single-Cell Optimal Transport for Virtual Human Pluripotent Stem Cells
+<p align="center">
+  <img src="assets/stemroute_icon.png" width="160" alt="StemRoute Logo">
+</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<h1 align="center">StemRoute</h1>
+
+<p align="center">
+  <strong>Conservation-Routed Perturbation &amp; Single-Cell Optimal Transport for Virtual Human Pluripotent Stem Cells</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/PyTorch-2.x-EE4C2C.svg" alt="PyTorch 2.x">
+</p>
 
 **StemRoute** (paired with its 23-channel pan-genome foundation scaling **StemRoute-Foundation**, single-cell optimal-transport module **StemRoute-Flow**, and combinatorial epistasis module **StemRoute-Combo**) is a leak-free virtual cell framework for predicting genome-wide transcriptional and single-cell fate responses to genetic perturbations in human embryonic stem cells (H1 hESCs), somatic lineages, combinatorial CRISPRa screens, and zero-shot unseen cell types.
 
 ## Architecture Overview
+
+<p align="center">
+  <img src="assets/stemroute_architecture.png" width="100%" alt="StemRoute Dual-Subspace OGD & OT-CFM Architecture">
+</p>
 
 1. **`StemRoute` & `StemRouteE2E` (`src/stemroute/e2e_model.py`)**:
    - **Dual-Encoder Conservation Architecture**: Integrates multi-kernel RKHS representations across 15 orthogonal prior views with a dual-head graph neural network (`Conserved 2-hop` cellular machinery propagation + `H1-native 1-hop` cis-regulatory TF–chromatin branch).
@@ -63,6 +79,7 @@ make predict TARGET=REST # Runs CLI virtual CRISPRi prediction
 
 ## Repository Structure
 
+- `assets/` — Official `StemRoute` logo (`stemroute_icon.png`) and framework architecture diagram (`stemroute_architecture.png`).
 - `src/stemroute/` — Clean, version-free Python package (`dsr.py`, `e2e_model.py`, `pancell.py`, `foundation.py`, `flow_ot.py`, `combo.py`, `predict.py`, `cli.py`), including `DualSubspaceConservationRouter` (`StemRoute-DSR`, exact Pythagorean $\mathcal{S} \oplus \mathcal{S}^\perp$ orthogonal decomposition, smooth monotonic SWPC, per-gene conservation gate $\alpha_g$, and OOF-ONS).
 - `checkpoints/` — Exported portable checkpoints (`stemroute_zero_yval_summary.pt`, `stemroute_flow_ot_unified.pt`).
 - `notebooks/quickstart_demo.ipynb` — 2-minute interactive quickstart walkthrough.
