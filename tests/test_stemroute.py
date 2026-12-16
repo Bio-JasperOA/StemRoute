@@ -12,6 +12,7 @@ import torch
 
 from stemroute import (
     CrossLineageGeneProgramTransformer,
+    DualSubspaceConservationRouter,
     DualTempMetricNet,
     FullGenomeDecoder,
     NullspaceGeneTranslator,
@@ -30,6 +31,7 @@ from stemroute import (
     compute_cross_atlas_self_consistency,
     compute_train_vcyc_basis,
     conservation_routed_foundation_fuse,
+    oof_orthogonal_nullspace_loss,
     pluripotent_svd_impute_unitz,
     sinkhorn_ot_match,
     three_band_spectral_equalize,
@@ -323,6 +325,37 @@ def test_nullspace_gene_translator_and_bayes_directional_route():
     u_rd = rd / np.linalg.norm(rd, axis=1, keepdims=True)
     expected_norm = np.maximum(0.0, (rc * u_rd).sum(axis=1))
     assert np.allclose(np.linalg.norm(routed_pure, axis=1), expected_norm, atol=1e-5)
+
+
+def test_dual_subspace_conservation_router_orthogonality_and_oof_ons():
+    torch.manual_seed(17)
+    B, K_cons, G, R = 8, 4, 80, 16
+    q_mat, _ = torch.linalg.qr(torch.randn(G, R))
+    vt = q_mat.T
+    s_norm = torch.linspace(1.0, 0.1, R)
+    router = DualSubspaceConservationRouter(
+        n_genes=G, n_spec=R, n_conserved_branches=K_cons, d_target_ctx=10, d_null_feat=6
+    )
+    cons_b = torch.randn(B, K_cons, G) * 0.05
+    nat_b = torch.randn(B, G) * 0.05
+    t_ctx = torch.randn(B, 10)
+    n_feat = torch.randn(B, G, 6) * 0.05
+    lam_p = torch.linspace(0.05, 0.95, G)
+
+    y_hat, y_s, y_p, alpha_g, gamma_k = router(cons_b, nat_b, t_ctx, n_feat, vt, vt, s_norm, lam_p)
+    assert y_hat.shape == (B, G)
+    assert alpha_g.shape == (G,) and (alpha_g > 0).all() and (alpha_g < 1).all()
+    assert gamma_k.shape == (R,) and (gamma_k > 0).all()
+    inner = (y_s * y_p).sum(dim=-1)
+    assert torch.allclose(inner, torch.zeros(B), atol=1e-5)
+    assert torch.allclose(y_hat, y_s + y_p, atol=1e-6)
+
+    y_true = torch.randn(B, G) * 0.05
+    loss = oof_orthogonal_nullspace_loss(y_p, y_true, vt)
+    loss.backward()
+    assert torch.isfinite(loss)
+    assert router.null_mlp[0].weight.grad is not None and torch.isfinite(router.null_mlp[0].weight.grad).all()
+
 
 
 

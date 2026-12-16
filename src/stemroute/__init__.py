@@ -40,6 +40,8 @@ _LAZY_TORCH_EXPORTS = {
     "bayes_projected_directional_route": (".foundation", "bayes_projected_directional_route"),
     "pluripotent_svd_impute_unitz": (".foundation", "pluripotent_svd_impute_unitz"),
     "conservation_routed_foundation_fuse": (".foundation", "conservation_routed_foundation_fuse"),
+    "DualSubspaceConservationRouter": (".dsr", "DualSubspaceConservationRouter"),
+    "oof_orthogonal_nullspace_loss": (".dsr", "oof_orthogonal_nullspace_loss"),
 }
 
 
@@ -75,6 +77,8 @@ __all__ = [
     "bayes_projected_directional_route",
     "pluripotent_svd_impute_unitz",
     "conservation_routed_foundation_fuse",
+    "DualSubspaceConservationRouter",
+    "oof_orthogonal_nullspace_loss",
     "StemRoutePredictor",
     "StemRouteFlowSampler",
 ]
