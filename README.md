@@ -13,9 +13,9 @@
 | **Version** | [![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](CHANGELOG.md) [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org) | **Engines** | [![PyTorch](https://img.shields.io/badge/PyTorch-2.2%2B-EE4C2C.svg)](https://pytorch.org) [![Rust](https://img.shields.io/badge/Rust-2021-DEA584.svg)](rust/stemroute-rs) |
 | **License** | [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg)](Dockerfile) | **Community** | [![Issues](https://img.shields.io/github/issues/Bio-JasperOA/StemRoute)](https://github.com/Bio-JasperOA/StemRoute/issues) [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/Bio-JasperOA/StemRoute/pulls) |
 
-`StemRoute` is a headless, production-hardened perturbation modeling toolkit available in **two complementary implementations**:
+`StemRoute` is a headless, installable perturbation modeling library and CLI available in **two complementary implementations**:
 
-- **Python / PyTorch Edition (`stemroute`)**: Full end-to-end training & inference pipeline with memory-safe chunked `.h5ad` sparse streaming, GPU-accelerated `DSR-OGD` neural routing, `Sinkhorn OT-CFM` single-cell synthesis, combinatorial epistasis, and automated QC auditing.
+- **Python Library & CLI (`stemroute`)**: High-level `scikit-learn`/`scvi-tools`-style Python API (`import stemroute as sr; sr.StemRoute().fit_h5ad(...).predict(...).simulate_cells(...)`) plus modular CLI with memory-safe chunked `.h5ad` sparse streaming, GPU-accelerated `DSR-OGD` neural routing, `Sinkhorn OT-CFM` single-cell synthesis, combinatorial epistasis, and automated QC auditing.
 - **Native Rust Edition (`stemroute-rs`)**: Zero-dependency compiled native binary for ultra-fast CPU inference, exact double-precision (`f64`) Dual-Subspace Conservation Routing + SWPC spectral calibration, and log-domain Sinkhorn optimal transport.
 
 ---
@@ -53,21 +53,21 @@
 
 ## Installation
 
-### Python Edition (`stemroute`)
+### Python Library & CLI (`stemroute`)
 
 Requires Python 3.10+ (CPU or CUDA GPU):
 
 ```bash
+# Install directly from GitHub
+pip install git+https://github.com/Bio-JasperOA/StemRoute.git
+
+# Or install in editable / development mode
 git clone https://github.com/Bio-JasperOA/StemRoute.git
 cd StemRoute
+pip install -e ".[full]"
 
-# Option A: uv (recommended)
-uv venv --python 3.12
-source .venv/bin/activate
-uv pip install -e .
-
-# Option B: standard pip
-pip install -e .
+# Build local distributable wheel (.whl) and sdist (.tar.gz)
+uv build
 
 stemroute --version
 ```
@@ -85,6 +85,40 @@ cargo build --release
 ---
 
 ## Quick start
+
+### Python Library API (`import stemroute as sr`)
+
+```python
+import stemroute as sr
+
+# 1. Fit directly from a sparse single-cell .h5ad AnnData file (or use `fit_matrices(...)` / `from_demo()`)
+model = sr.StemRoute(rank=64, device="auto").fit_h5ad(
+    "path/to/perturb_atlas.h5ad",
+    pert_key="target_gene",
+    ctrl_label="non-targeting",
+    batch_key="batch",
+)
+
+# 2. Predict perturbation responses & exact orthogonal decomposition S (+) S^perp
+preds = model.predict(["MED19", "REST", "NANOG"], top_k=10)
+df = model.predict_dataframe(["MED19", "REST", "NANOG"], top_k=5)
+gates = model.get_conservation_gates()
+
+# 3. Synthesize perturbed single-cell populations via Sinkhorn OT-CFM
+cells = model.simulate_cells("MED19", n_cells=200)
+
+# 4. Save and reload as a single portable model artifact
+model.save("my_stemroute_model.pt")
+reloaded = sr.StemRoute.load("my_stemroute_model.pt")
+```
+
+Try the library immediately in 2 lines with zero external data:
+
+```python
+import stemroute as sr
+model = sr.StemRoute.from_demo()
+print(model.predict()["max_orthogonality_residual"])
+```
 
 ### Python CLI (`stemroute`)
 
@@ -126,7 +160,7 @@ stemroute-rs sinkhorn --source ctrl.csv --target pert.csv --eps 0.05 --iters 40 
 stemroute-rs benchmark --targets 100 --genes 2500 --rank 128
 ```
 
-### Python API
+### Low-Level PyTorch Modules
 
 ```python
 import torch
@@ -163,6 +197,7 @@ StemRoute/
 ├── notebooks/                # Quickstart walkthrough notebook
 ├── rust/stemroute-rs/        # Zero-dependency native Rust edition (DSR + SWPC + Sinkhorn OT)
 ├── src/stemroute/            # Hardened Python/PyTorch package
+│   ├── api.py                # High-level StemRoute library class (fit_h5ad, fit_matrices, predict, simulate_cells, save/load)
 │   ├── cli.py                # Headless CLI (quick-mode, prepare-data, pretrain-basis, train-router, predict, flow-ot)
 │   ├── config.py             # Dataclass pipeline configuration objects
 │   ├── io_h5ad.py            # Memory-safe chunked sparse .h5ad ingestion & atomic I/O

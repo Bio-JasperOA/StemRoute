@@ -1,5 +1,38 @@
 # StemRoute Usage Guide
 
+## 0. High-Level Python Library API (`sr.StemRoute`)
+
+For interactive analysis, Jupyter notebooks, or integration into downstream Python pipelines, use the top-level `StemRoute` estimator class:
+
+```python
+import stemroute as sr
+
+# Fit from an .h5ad AnnData file (chunked sparse streaming)
+model = sr.StemRoute(rank=64, device="auto").fit_h5ad(
+    "perturb_atlas.h5ad",
+    pert_key="target_gene",
+    ctrl_label="non-targeting",
+    batch_key="batch",
+)
+
+# Or fit directly from in-memory NumPy arrays:
+# model = sr.StemRoute(rank=64).fit_matrices(y_deltas, gene_names=genes, target_names=targets, ctrl_cells=ctrl_X, fit_flow=True)
+
+# Or run the built-in synthetic demo:
+# model = sr.StemRoute.from_demo()
+
+out = model.predict(["MED19", "REST"], top_k=10)
+df = model.predict_dataframe(["MED19", "REST"], top_k=5)
+decomp = model.decompose(["MED19"])                  # exact S (+) S^perp split + orthogonality residual
+gates = model.get_conservation_gates()               # learned per-gene routing weights alpha_g in (0, 1)
+cells = model.simulate_cells("MED19", n_cells=200)   # Sinkhorn OT-CFM single-cell transport
+
+model.save("stemroute_model.pt")
+reloaded = sr.StemRoute.load("stemroute_model.pt")
+```
+
+---
+
 ## 1. Input Bundle Format (`.npz`)
 
 `stemroute quick-mode` and the individual stage commands operate on NumPy `.npz` archives so preprocessing stays decoupled from model training and zero held-out target leakage is enforced by construction.

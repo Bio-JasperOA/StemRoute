@@ -512,6 +512,114 @@ def test_native_h5ad_streaming_and_qc_audit(tmp_path):
     assert qc["stage3_predictions"]["max_orthogonality_residual"] < 1e-4
 
 
+def test_high_level_stemroute_library_api(tmp_path):
+    import h5py
+    from scipy import sparse
+    import stemroute as sr
+
+    rng = np.random.default_rng(123)
+    n_targets, n_genes = 24, 64
+    gene_names = ["POU5F1", "NANOG", "SOX2", "REST"] + [f"GENE_{i:03d}" for i in range(4, n_genes)]
+    target_names = [gene_names[i] for i in range(n_targets)]
+    y_mat = rng.normal(0.0, 0.25, size=(n_targets, n_genes)).astype(np.float32)
+    ctrl_cells = rng.normal(1.0, 0.4, size=(48, n_genes)).astype(np.float32)
+
+    # 1. Fit from in-memory NumPy matrices + OT-CFM flow
+    model = sr.StemRoute(rank=12, device="cpu", seed=7).fit_matrices(
+        y_mat,
+        gene_names=gene_names,
+        target_names=target_names,
+        ctrl_cells=ctrl_cells,
+        epochs=5,
+        fit_flow=True,
+        flow_epochs=4,
+    )
+    assert model.is_fitted_
+    assert "fitted" in repr(model)
+
+    # Predict cached targets + completely unseen target gene via co-expression prior
+    unseen_gene = gene_names[n_targets + 5]
+    out = model.predict(targets=[target_names[0], unseen_gene], top_k=5)
+    assert out["pred_delta"].shape == (2, n_genes)
+    assert np.all(np.isfinite(out["pred_delta"]))
+    assert out["max_orthogonality_residual"] < 1e-4
+    assert len(out["summary"][unseen_gene]["top_upregulated"]) == 5
+
+    df = model.predict_dataframe(targets=[target_names[0], unseen_gene], top_k=3)
+    assert list(df.index) == [target_names[0], unseen_gene]
+    assert "l2_norm" in df.columns
+
+    dec = model.decompose(targets=[unseen_gene])
+    assert dec["max_orthogonality_residual"] < 1e-4
+    assert dec["shared"].shape == (1, n_genes)
+    assert dec["orthogonal"].shape == (1, n_genes)
+
+    gates = model.get_conservation_gates()
+    assert len(gates) == n_genes
+    assert all(0.0 < v < 1.0 for v in gates.values())
+
+    sim = model.simulate_cells(unseen_gene, n_cells=60, n_steps=4, seed=9)
+    assert sim.shape[0] == 60
+    assert np.all(np.isfinite(sim))
+
+    # 2. Save / Load roundtrip must reproduce predictions identically (including unseen gene!)
+    ckpt_path = tmp_path / "stemroute_model.pt"
+    model.save(ckpt_path)
+    reloaded = sr.StemRoute.load(ckpt_path, device="cpu")
+    out_reloaded = reloaded.predict(targets=[target_names[0], unseen_gene], top_k=5)
+    assert np.allclose(out["pred_delta"], out_reloaded["pred_delta"], atol=1e-6)
+    sim_reloaded = reloaded.simulate_cells(unseen_gene, n_cells=60, n_steps=4, seed=9)
+    assert np.allclose(sim, sim_reloaded, atol=1e-6)
+
+    # 3. Fit directly from sparse .h5ad file
+    h5_path = tmp_path / "api_mini.h5ad"
+    h5_targets = ["non-targeting"] + [f"GENE_{i:03d}" for i in range(4, 18)]
+    perts, rows = [], []
+    for t in h5_targets:
+        n_c = 32 if t == "non-targeting" else 8
+        block = rng.poisson(2.0, size=(n_c, n_genes)).astype(np.float32)
+        if t != "non-targeting":
+            gi = int(t.split("_")[1])
+            block[:, gi] = 0.0
+        rows.append(block)
+        perts.extend([t] * n_c)
+    x_csr = sparse.csr_matrix(np.vstack(rows))
+    with h5py.File(h5_path, "w") as fh:
+        xg = fh.create_group("X")
+        xg.attrs["encoding-type"] = "csr_matrix"
+        xg.attrs["shape"] = np.array(x_csr.shape, dtype=np.int64)
+        xg.create_dataset("data", data=x_csr.data)
+        xg.create_dataset("indices", data=x_csr.indices)
+        xg.create_dataset("indptr", data=x_csr.indptr)
+        og = fh.create_group("obs")
+        og.create_dataset("target_gene", data=np.array(perts, dtype="S32"))
+        vg = fh.create_group("var")
+        vg.attrs["_index"] = "_index"
+        vg.create_dataset("_index", data=np.array(gene_names, dtype="S16"))
+
+    m_h5 = sr.StemRoute(rank=8, device="cpu", seed=11).fit_h5ad(
+        h5_path,
+        pert_key="target_gene",
+        ctrl_label="non-targeting",
+        n_top_genes=n_genes,
+        epochs=4,
+        fit_flow=True,
+        flow_epochs=3,
+    )
+    h5_pred = m_h5.predict()
+    assert h5_pred["pred_delta"].shape[1] == n_genes
+    assert h5_pred["max_orthogonality_residual"] < 1e-4
+    h5_cells = m_h5.simulate_cells(h5_pred["targets"][0], n_cells=25, n_steps=4)
+    assert h5_cells.shape[0] == 25
+
+    # 4. Convenience from_demo() constructor
+    demo_m = sr.StemRoute.from_demo(rank=12, epochs=4, flow_epochs=3, device="cpu")
+    demo_pred = demo_m.predict()
+    assert demo_pred["pred_delta"].shape == (12, 128)
+    assert demo_pred["max_orthogonality_residual"] < 1e-4
+
+
+
 
 
 

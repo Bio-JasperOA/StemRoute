@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "stemroute"
 version = "1.0.0"
 description = "StemRoute: Dual-Subspace Conservation Routing and State-Conditioned Single-Cell Optimal Transport for Virtual Human Pluripotent Stem Cells"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26.0",

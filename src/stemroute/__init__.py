@@ -1,6 +1,9 @@
 """StemRoute: Unified Spectral-Graph Conservation Routing & Single-Cell OT Framework.
 
 Public submission-grade package implementing:
+  - StemRoute            : High-level scikit-learn / scvi-tools style estimator
+                           (`fit_h5ad`, `fit_matrices`, `predict`, `decompose`,
+                           `get_conservation_gates`, `simulate_cells`, `save`/`load`).
   - StemRouteE2E         : Zero-y_val end-to-end differentiable conservation router,
                            train-only V_cyc orthogonal spectral projection, cold-start
                            sequence-attention branch, causal attribution, and native
@@ -29,6 +32,7 @@ from .config import (
 from .predict import StemRouteFlowSampler, StemRoutePredictor
 
 _LAZY_TORCH_EXPORTS = {
+    "StemRoute": (".api", "StemRoute"),
     "create_demo_dataset": (".pipeline", "create_demo_dataset"),
     "prepare_h5ad_to_bundle": (".io_h5ad", "prepare_h5ad_to_bundle"),
     "run_prepare_data": (".pipeline", "run_prepare_data"),
@@ -77,6 +81,7 @@ def __getattr__(name: str):
 
 __all__ = [
     "__version__",
+    "StemRoute",
     "BaseProjectConfig",
     "PrepareDataConfig",
     "PretrainBasisConfig",
