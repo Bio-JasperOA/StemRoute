@@ -65,8 +65,10 @@ _LAZY_TORCH_EXPORTS = {
     "conservation_routed_foundation_fuse": (".foundation", "conservation_routed_foundation_fuse"),
     "DualSubspaceConservationRouter": (".dsr", "DualSubspaceConservationRouter"),
     "OrthogonalGradientDecoupledDSR": (".dsr", "OrthogonalGradientDecoupledDSR"),
+    "BasalDecoupledTriBandRouter": (".dsr", "BasalDecoupledTriBandRouter"),
     "oof_orthogonal_nullspace_loss": (".dsr", "oof_orthogonal_nullspace_loss"),
     "orthogonal_gradient_decoupled_loss": (".dsr", "orthogonal_gradient_decoupled_loss"),
+    "basal_decoupled_triband_loss": (".dsr", "basal_decoupled_triband_loss"),
 }
 
 
@@ -121,8 +123,10 @@ __all__ = [
     "conservation_routed_foundation_fuse",
     "DualSubspaceConservationRouter",
     "OrthogonalGradientDecoupledDSR",
+    "BasalDecoupledTriBandRouter",
     "oof_orthogonal_nullspace_loss",
     "orthogonal_gradient_decoupled_loss",
+    "basal_decoupled_triband_loss",
     "StemRoutePredictor",
     "StemRouteFlowSampler",
 ]
